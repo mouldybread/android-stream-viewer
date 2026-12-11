@@ -1,10 +1,12 @@
 package com.tpn.streamviewer
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +25,8 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import com.tpn.streamviewer.burnin.BurnInController
@@ -36,12 +40,19 @@ import com.tpn.streamviewer.player.StreamPageBridge
 import com.tpn.streamviewer.security.AccessCodeScreen
 import com.tpn.streamviewer.security.AccessControl
 import com.tpn.streamviewer.security.PrefsSecretStore
-import com.tpn.streamviewer.server.WebServerHost
+import com.tpn.streamviewer.service.ActivityDisplay
+import com.tpn.streamviewer.service.ServerHolder
+import com.tpn.streamviewer.service.StreamViewerService
 import com.tpn.streamviewer.tour.TourController
 import com.tpn.streamviewer.ui.AccessCodeOverlay
 
+/**
+ * The screen. The web server is owned by [StreamViewerService]; this Activity attaches itself to
+ * [ServerHolder.display] while it is open and detaches when it is destroyed.
+ */
 class MainActivity : AppCompatActivity() {
     private val tag = "StreamViewer"
+    private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var webView: WebView
     private lateinit var ipTextView: TextView
     private lateinit var statusOverlay: FrameLayout
@@ -55,9 +66,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var player: PlayerController
     private lateinit var tour: TourController
     private lateinit var burnIn: BurnInController
-    private lateinit var webHost: WebServerHost
     private lateinit var launchIntentHandler: LaunchIntentHandler
     private lateinit var accessOverlay: AccessCodeOverlay
+    private var display: ActivityDisplay? = null
 
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface", "SetTextI18n")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -79,7 +90,7 @@ class MainActivity : AppCompatActivity() {
 
             cameraStore = CameraStore(applicationContext)
             playerState = PlayerState()
-            placeholder = PlaceholderScreen(this, webView, ipTextView) { webHost.currentPort }
+            placeholder = PlaceholderScreen(this, webView, ipTextView) { ServerHolder.PORT }
             player = PlayerController(
                 this,
                 webView,
@@ -87,14 +98,14 @@ class MainActivity : AppCompatActivity() {
                 errorTextView,
                 ipTextView,
                 playerState,
-                { webHost.webServer },
+                { ServerHolder.server },
                 { burnIn.burnInBlankActive }
             )
-            tour = TourController(this, player, playerState) { webHost.webServer }
+            tour = TourController(this, player, playerState) { ServerHolder.server }
             burnIn = BurnInController(
                 this,
                 webView,
-                { webHost.webServer },
+                { ServerHolder.server },
                 playerState,
                 player,
                 placeholder
@@ -106,31 +117,20 @@ class MainActivity : AppCompatActivity() {
                 statusOverlay,
                 errorTextView,
                 placeholder,
-                { webHost.webServer },
+                { ServerHolder.server },
                 { burnIn.burnInBlankActive }
-            )
-            webHost = WebServerHost(
-                this,
-                cameraStore,
-                player,
-                tour,
-                burnIn,
-                placeholder,
-                playerState,
-                ipTextView,
-                stopper
             )
             launchIntentHandler = LaunchIntentHandler(
                 this,
                 cameraStore,
                 playerState,
                 player
-            ) { webHost.webServer }
+            ) { ServerHolder.server }
 
             // The server and this screen read the same preferences file, so they always agree on the code.
             val secrets = PrefsSecretStore(applicationContext)
             accessOverlay = AccessCodeOverlay(this, AccessCodeScreen(AccessControl(secrets), secrets)) {
-                webHost.currentPort
+                ServerHolder.PORT
             }
 
             prefs = getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
@@ -161,7 +161,7 @@ class MainActivity : AppCompatActivity() {
                             ConsoleMessage.MessageLevel.WARNING -> Log.w(tag, "JS: $logMsg")
                             else -> Log.d(tag, "JS: $logMsg")
                         }
-                        webHost.webServer?.addLog(logMsg)
+                        ServerHolder.server?.addLog(logMsg)
                     } catch (e: Exception) {
                         Log.e(tag, "Error logging console message", e)
                     }
@@ -175,24 +175,31 @@ class MainActivity : AppCompatActivity() {
                     playerState,
                     webView,
                     statusOverlay,
-                    { webHost.webServer },
+                    { ServerHolder.server },
                     { player.recoverWithFullReload() }
                 ),
                 "AndroidInterface"
             )
 
-            webHost.startWebServer()
+            // The service owns the web server. Starting it again while it runs only reconciles.
+            ContextCompat.startForegroundService(this, Intent(this, StreamViewerService::class.java))
+            requestNotificationPermission()
+            ipTextView.text = ""
 
-            // A launch intent is handled once, as soon as the server is up. After a rotation or
-            // other recreation Android delivers the same intent again, so it is skipped then;
-            // a new intent arrives through onNewIntent.
+            // Attaching replays a play or tour command that arrived while no screen was open.
+            val attached = ActivityDisplay(this, player, tour, stopper, burnIn)
+            display = attached
+            ServerHolder.display.attach(attached)
+
+            // A launch intent is handled once. After a rotation or other recreation Android delivers
+            // the same intent again, so it is skipped then; a new intent arrives in onNewIntent.
             if (savedInstanceState == null) {
                 launchIntentHandler.handleIntent(intent)
             }
 
             val delay = if (isFirstRun) 2000L else 1000L
 
-            Handler(Looper.getMainLooper()).postDelayed({
+            mainHandler.postDelayed({
                 try {
                     if (!playerState.pendingPlayRequest && playerState.currentStreamName.isEmpty()) {
                         Log.d(tag, "Loading placeholder screen...")
@@ -212,12 +219,12 @@ class MainActivity : AppCompatActivity() {
                 }
             }, delay)
 
-            Handler(Looper.getMainLooper()).postDelayed({
+            mainHandler.postDelayed({
                 burnIn.startBurnInProtection()
             }, 5000)
 
             // On the very first launch the access code opens on its own; later it opens on a long press of select.
-            Handler(Looper.getMainLooper()).postDelayed({
+            mainHandler.postDelayed({
                 try {
                     accessOverlay.showIfFirstLaunch()
                 } catch (e: Exception) {
@@ -228,6 +235,31 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             Log.e(tag, "CRITICAL ERROR in onCreate", e)
             Toast.makeText(this, "Startup error: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Android 13 and later hide the service notification until this is granted. The server still runs. */
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted || prefs.getBoolean(KEY_ASKED_NOTIFICATIONS, false)) return
+        prefs.edit { putBoolean(KEY_ASKED_NOTIFICATIONS, true) }
+        ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_NOTIFICATIONS && grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(
+                this,
+                "The server notification is hidden. The web server keeps running.",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -290,9 +322,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         try {
+            // Nothing is playing once the screen is gone, so the server must not say it is.
+            display?.let { ServerHolder.display.detach(it) }
+            display = null
+            ServerHolder.server?.updatePlaybackState(null, null)
+
+            mainHandler.removeCallbacksAndMessages(null)
             if (::accessOverlay.isInitialized) accessOverlay.release()
             player.cancelScheduledPlayAndReload()
-            webHost.stop()
             tour.release()
             burnIn.release()
             player.stopHealthMonitoring()
@@ -308,5 +345,10 @@ class MainActivity : AppCompatActivity() {
         } finally {
             super.onDestroy()
         }
+    }
+
+    companion object {
+        private const val REQUEST_NOTIFICATIONS = 1001
+        private const val KEY_ASKED_NOTIFICATIONS = "asked_notifications"
     }
 }

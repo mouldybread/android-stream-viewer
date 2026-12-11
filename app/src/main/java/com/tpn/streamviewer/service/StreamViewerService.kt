@@ -1,0 +1,176 @@
+package com.tpn.streamviewer.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import com.tpn.streamviewer.AndroidWebServer
+import com.tpn.streamviewer.MainActivity
+import com.tpn.streamviewer.R
+import com.tpn.streamviewer.data.CameraStore
+import com.tpn.streamviewer.net.LocalAddress
+import com.tpn.streamviewer.supervisor.ManagedServer
+import com.tpn.streamviewer.supervisor.ServerSupervisor
+import com.tpn.streamviewer.supervisor.SupervisorState
+import fi.iki.elonen.NanoHTTPD
+
+/**
+ * Owns the web server so the API keeps answering when the screen is closed and after a reboot.
+ * A [ServerSupervisor] keeps the server alive: every start, the 60 second check and every retry
+ * call its reconcile(). The Activity is only a screen that attaches to [ServerHolder.display].
+ */
+class StreamViewerService : Service() {
+    private val tag = "StreamViewerService"
+    private val handler = Handler(Looper.getMainLooper())
+    private var statusText = "Starting the web server"
+    private var periodicCheck: Runnable? = null
+    private lateinit var supervisor: ServerSupervisor
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        createChannel()
+        ServerHolder.display.onNeedDisplay = { requestDisplay() }
+        supervisor = ServerSupervisor(
+            scheduler = HandlerScheduler(handler),
+            isEnabled = { true },
+            prepare = { promoteToForeground() },
+            startServer = { startServer() },
+            onState = { onSupervisorState(it) },
+            onGiveUp = { stopSelf() }
+        )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        supervisor.reconcile()
+        schedulePeriodicCheck()
+        return if (supervisor.isShutDown) START_NOT_STICKY else START_STICKY
+    }
+
+    override fun onDestroy() {
+        periodicCheck?.let { handler.removeCallbacks(it) }
+        periodicCheck = null
+        ServerHolder.display.onNeedDisplay = {}
+        supervisor.shutdown()
+        super.onDestroy()
+    }
+
+    private fun schedulePeriodicCheck() {
+        val check = periodicCheck ?: Runnable {
+            supervisor.reconcile()
+            if (!supervisor.isShutDown) {
+                periodicCheck?.let { handler.postDelayed(it, CHECK_INTERVAL_MS) }
+            }
+        }.also { periodicCheck = it }
+        handler.removeCallbacks(check)
+        handler.postDelayed(check, CHECK_INTERVAL_MS)
+    }
+
+    private fun startServer(): ManagedServer {
+        val display = ServerHolder.display
+        val server = AndroidWebServer(
+            ServerHolder.PORT,
+            applicationContext,
+            CameraStore(applicationContext),
+            onStreamConfig = { url, name, protocol -> display.play(url, name, protocol) },
+            onTourStart = { cameras, duration -> display.startTour(cameras, duration) },
+            onTourStop = { display.stopTour() },
+            onStop = { display.stopPlayback() },
+            tourActive = { display.tourActive },
+            displayAttached = { display.attached }
+        )
+        server.setBurnInProtectionCallback { enabled -> display.setBurnIn(enabled) }
+        server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+        ServerHolder.server = server
+
+        return object : ManagedServer {
+            override val isAlive: Boolean get() = server.isAlive
+
+            override fun stop() {
+                if (ServerHolder.server === server) ServerHolder.server = null
+                server.stop()
+            }
+        }
+    }
+
+    private fun promoteToForeground() {
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun onSupervisorState(state: SupervisorState) {
+        statusText = when (state) {
+            SupervisorState.Running -> "Web interface: http://${address()}:${ServerHolder.PORT}"
+            SupervisorState.Stopped -> "Stopped"
+            is SupervisorState.Retrying ->
+                "Port ${ServerHolder.PORT} is not available. Retry ${state.attempt} in ${state.delaySeconds} s"
+            is SupervisorState.Failed -> "The web server could not start. It tries again every minute."
+        }
+        try {
+            getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, buildNotification())
+        } catch (e: Exception) {
+            Log.w(tag, "Could not update the notification", e)
+        }
+    }
+
+    private fun address(): String = try {
+        LocalAddress.get(this).toString()
+    } catch (e: Exception) {
+        "this device"
+    }
+
+    private fun buildNotification(): Notification {
+        val open = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Stream Viewer")
+            .setContentText(statusText)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT < 26) return
+        val channel = NotificationChannel(CHANNEL_ID, "Web server", NotificationManager.IMPORTANCE_LOW)
+        channel.description = "Shows that the Stream Viewer web server is running"
+        getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+    }
+
+    /** A command was kept because no screen is open. Android 10+ may refuse a start from here. */
+    private fun requestDisplay() {
+        handler.post {
+            try {
+                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {
+                Log.w(tag, "Could not open the screen from the background", e)
+            }
+        }
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "stream_viewer_server"
+        private const val NOTIFICATION_ID = 9090
+        private const val CHECK_INTERVAL_MS = 60_000L
+    }
+}
