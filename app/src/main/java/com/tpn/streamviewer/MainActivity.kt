@@ -29,6 +29,7 @@ import com.tpn.streamviewer.burnin.BurnInController
 import com.tpn.streamviewer.data.CameraStore
 import com.tpn.streamviewer.launch.LaunchIntentHandler
 import com.tpn.streamviewer.player.PlaceholderScreen
+import com.tpn.streamviewer.player.PlaybackStopper
 import com.tpn.streamviewer.player.PlayerController
 import com.tpn.streamviewer.player.PlayerState
 import com.tpn.streamviewer.player.StreamPageBridge
@@ -98,6 +99,16 @@ class MainActivity : AppCompatActivity() {
                 player,
                 placeholder
             ) { tour.tourActive }
+            val stopper = PlaybackStopper(
+                tour,
+                player,
+                playerState,
+                statusOverlay,
+                errorTextView,
+                placeholder,
+                { webHost.webServer },
+                { burnIn.burnInBlankActive }
+            )
             webHost = WebServerHost(
                 this,
                 cameraStore,
@@ -106,7 +117,8 @@ class MainActivity : AppCompatActivity() {
                 burnIn,
                 placeholder,
                 playerState,
-                ipTextView
+                ipTextView,
+                stopper
             )
             launchIntentHandler = LaunchIntentHandler(
                 this,
@@ -171,6 +183,13 @@ class MainActivity : AppCompatActivity() {
 
             webHost.startWebServer()
 
+            // A launch intent is handled once, as soon as the server is up. After a rotation or
+            // other recreation Android delivers the same intent again, so it is skipped then;
+            // a new intent arrives through onNewIntent.
+            if (savedInstanceState == null) {
+                launchIntentHandler.handleIntent(intent)
+            }
+
             val delay = if (isFirstRun) 2000L else 1000L
 
             Handler(Looper.getMainLooper()).postDelayed({
@@ -196,10 +215,6 @@ class MainActivity : AppCompatActivity() {
             Handler(Looper.getMainLooper()).postDelayed({
                 burnIn.startBurnInProtection()
             }, 5000)
-
-            Handler(Looper.getMainLooper()).postDelayed({
-                launchIntentHandler.handleIntent(intent)
-            }, 3000)
 
             // On the very first launch the access code opens on its own; later it opens on a long press of select.
             Handler(Looper.getMainLooper()).postDelayed({

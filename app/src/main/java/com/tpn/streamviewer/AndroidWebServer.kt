@@ -12,6 +12,7 @@ import com.tpn.streamviewer.security.Redact
 import com.tpn.streamviewer.security.RequestGuard
 import com.tpn.streamviewer.security.RequestInfo
 import com.tpn.streamviewer.security.UrlPolicy
+import com.tpn.streamviewer.server.ApiRoutes
 import com.tpn.streamviewer.server.AssetServer
 import com.tpn.streamviewer.server.AuthHandlers
 import com.tpn.streamviewer.server.BoundedAsyncRunner
@@ -37,6 +38,7 @@ class AndroidWebServer(
     onStreamConfig: (String, String, String) -> Unit,
     onTourStart: (List<CameraConfig>, Int) -> Unit,
     onTourStop: () -> Unit,
+    onStop: () -> Unit,
     getCameras: () -> List<CameraConfig>,
     saveCameras: (List<CameraConfig>) -> Unit
 ) : NanoHTTPD(port) {
@@ -52,7 +54,7 @@ class AndroidWebServer(
 
     private val authHandlers = AuthHandlers(LoginService(access, limiter), access, logs)
     private val cameraHandlers = CameraHandlers(logs, getCameras, saveCameras)
-    private val streamHandlers = StreamHandlers(state, logs, urlPolicy, onStreamConfig)
+    private val streamHandlers = StreamHandlers(state, logs, urlPolicy, onStreamConfig, onStop)
     private val tourHandlers = TourHandlers(state, logs, getCameras, onTourStart, onTourStop)
     private val discoveryHandlers = DiscoveryHandlers(state, logs, urlPolicy, getCameras, saveCameras)
     private val burnInHandlers = BurnInHandlers(state, logs)
@@ -113,7 +115,8 @@ class AndroidWebServer(
             return Responses.secure(Responses.reject(decision), uri)
         }
 
-        if (uri != "/api/logs" && uri != "/api/status") {
+        // Reads are polled constantly (Home Assistant, the web page), so only changes are logged.
+        if (method != Method.GET && method != Method.HEAD) {
             addLog("${method.name} ${Redact.path(uri)}")
         }
 
@@ -127,34 +130,51 @@ class AndroidWebServer(
     }
 
     private fun route(session: IHTTPSession, uri: String, method: Method, peer: String): Response {
-        val isRead = method == Method.GET || method == Method.HEAD
-        return when {
-            uri == "/api/health" && method == Method.GET ->
-                Responses.json(Response.Status.OK, JSONObject().put("status", "ok"))
-            uri == "/api/login" && method == Method.POST -> authHandlers.handleLogin(session, peer)
-            uri == "/api/logout" && method == Method.POST -> authHandlers.handleLogout(session)
+        if (uri.startsWith("/api/")) return routeApi(session, uri, method, peer)
 
-            uri == "/api/cameras" && method == Method.GET -> cameraHandlers.handleGetCameras()
-            uri == "/api/camera-names" && method == Method.GET -> cameraHandlers.handleGetCameraNames()
-            uri == "/api/cameras" && method == Method.POST -> cameraHandlers.handleSaveCameras(session)
-            uri == "/api/config" && method == Method.POST -> streamHandlers.handleStreamConfig(session)
-            uri == "/api/discover" && method == Method.POST -> discoveryHandlers.handleDiscoverCameras(session)
-            uri == "/api/tour/start" && method == Method.POST -> tourHandlers.handleTourStart(session)
-            uri == "/api/tour/stop" && method == Method.POST -> tourHandlers.handleTourStop()
-            uri == "/api/logs" && method == Method.GET -> handleGetLogs()
-            uri == "/api/save-server-url" && method == Method.POST -> discoveryHandlers.handleSaveServerUrl(session)
-            uri == "/api/scan-cameras" && method == Method.POST -> discoveryHandlers.handleScanCameras()
-            uri == "/api/status" && method == Method.GET -> streamHandlers.handleGetStatus()
-            uri.startsWith("/api/camera/") && uri.endsWith("/toggle") && method == Method.POST -> cameraHandlers.handleToggleCamera(uri)
-            uri == "/api/tour/status" && method == Method.GET -> tourHandlers.handleGetTourStatus()
-            uri == "/api/default" && method == Method.POST -> streamHandlers.handleSetDefault(session)
-            uri == "/api/default" && method == Method.GET -> streamHandlers.handleGetDefault()
-            uri == "/api/burn-in/status" && method == Method.GET -> burnInHandlers.handleGetBurnInStatus()
-            uri == "/api/burn-in/toggle" && method == Method.POST -> burnInHandlers.handleToggleBurnIn(session)
+        return when (method) {
+            Method.GET, Method.HEAD ->
+                if (uri == "/") assetServer.serveFile("index.html") else assetServer.serveFile(uri.substring(1))
+            else -> Responses.methodNotAllowed("GET, HEAD")
+        }
+    }
 
-            isRead && uri == "/" -> assetServer.serveFile("index.html")
-            isRead && uri.startsWith("/") -> assetServer.serveFile(uri.substring(1))
-            else -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not Found")
+    /** 404 for a path that does not exist, 405 with Allow for a known path with the wrong method. */
+    private fun routeApi(session: IHTTPSession, uri: String, method: Method, peer: String): Response {
+        val allowed = ApiRoutes.allowedMethods(uri)
+            ?: return Responses.error(Response.Status.NOT_FOUND, "Not found")
+        val verb = if (method == Method.HEAD) "GET" else method.name
+        if (verb !in allowed) return Responses.methodNotAllowed(ApiRoutes.allowHeader(allowed))
+
+        return when ("$verb ${ApiRoutes.pattern(uri)}") {
+            "GET /api/health" -> Responses.json(Response.Status.OK, JSONObject().put("status", "ok"))
+            "POST /api/login" -> authHandlers.handleLogin(session, peer)
+            "POST /api/logout" -> authHandlers.handleLogout(session)
+
+            "GET /api/cameras" -> cameraHandlers.handleGetCameras()
+            "GET /api/camera-names" -> cameraHandlers.handleGetCameraNames()
+            "POST /api/cameras" -> cameraHandlers.handleSaveCameras(session)
+            "POST /api/camera/{id}/toggle" -> cameraHandlers.handleToggleCamera(ApiRoutes.toggleCameraId(uri) ?: "")
+
+            "POST /api/config" -> streamHandlers.handleStreamConfig(session)
+            "POST /api/discover" -> discoveryHandlers.handleDiscoverCameras(session)
+            "POST /api/save-server-url" -> discoveryHandlers.handleSaveServerUrl(session)
+            "POST /api/scan-cameras" -> discoveryHandlers.handleScanCameras()
+            "GET /api/status" -> streamHandlers.handleGetStatus()
+            "POST /api/stop" -> streamHandlers.handleStop()
+
+            "POST /api/tour/start" -> tourHandlers.handleTourStart(session)
+            "POST /api/tour/stop" -> tourHandlers.handleTourStop()
+            "GET /api/tour/status" -> tourHandlers.handleGetTourStatus()
+
+            "GET /api/default" -> streamHandlers.handleGetDefault()
+            "POST /api/default" -> streamHandlers.handleSetDefault(session)
+
+            "GET /api/logs" -> handleGetLogs()
+            "GET /api/burn-in/status" -> burnInHandlers.handleGetBurnInStatus()
+            "POST /api/burn-in/toggle" -> burnInHandlers.handleToggleBurnIn(session)
+
+            else -> Responses.error(Response.Status.NOT_FOUND, "Not found")
         }
     }
 
