@@ -20,10 +20,18 @@ internal class ServerState(context: Context) {
     var currentProtocol: String? = null
 
     @Volatile
-    var tourRunning: Boolean = false
-
-    @Volatile
     var defaultStreamName: String? = null
 
     var burnInProtectionCallback: ((Boolean) -> Unit)? = null
+
+    /** The tour state lives in the screen, so the server reads it from there. */
+    @Volatile
+    var tourActiveProvider: (() -> Boolean)? = null
+
+    @Volatile
+    var displayAttachedProvider: (() -> Boolean)? = null
+
+    fun isTourActive(): Boolean = tourActiveProvider?.invoke() ?: false
+
+    fun isDisplayAttached(): Boolean = displayAttachedProvider?.invoke() ?: false
 }

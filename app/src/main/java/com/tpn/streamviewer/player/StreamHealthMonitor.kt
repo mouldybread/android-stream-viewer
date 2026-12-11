@@ -5,8 +5,13 @@ import android.os.Looper
 import android.util.Log
 import android.webkit.WebView
 import com.tpn.streamviewer.AndroidWebServer
+import com.tpn.streamviewer.supervisor.Backoff
 
-/** Stream watchdog. Moved from MainActivity.startStreamHealthMonitoring and stopStreamHealthMonitoring. */
+/**
+ * Stream watchdog. A stream that stops moving is reloaded, but never faster than the shared
+ * backoff allows (5, 10, 20, 40, then 80 seconds) and never during a burn-in blank. Seeing the
+ * picture move again resets the backoff.
+ */
 class StreamHealthMonitor(
     private val webView: WebView,
     private val state: PlayerState,
@@ -22,6 +27,24 @@ class StreamHealthMonitor(
     private var lastVideoTime = -1.0
     private var lastProgressAt = 0L
     private val healthCheckIntervalMs = 5000L
+
+    private val backoff = Backoff()
+    private var nextRecoveryAt = 0L
+
+    private fun recoverWithBackoff() {
+        val now = System.currentTimeMillis()
+        if (now < nextRecoveryAt) {
+            Log.d(tag, "Recovery skipped: waiting ${(nextRecoveryAt - now) / 1000}s")
+            return
+        }
+        nextRecoveryAt = now + backoff.nextDelayMs()
+        recover()
+    }
+
+    private fun onPlaybackMoving() {
+        backoff.reset()
+        nextRecoveryAt = 0L
+    }
 
     /**
      * (Re)starts the stream health watchdog. Safe to call even if monitoring
@@ -45,11 +68,11 @@ class StreamHealthMonitor(
 
                 try {
                     val timeSinceActivity = System.currentTimeMillis() - state.lastStreamActivity
-                    if (timeSinceActivity > streamTimeout && state.currentStreamName.isNotEmpty()) {
+                    if (timeSinceActivity > streamTimeout && state.currentStreamName.isNotEmpty() && !isBurnInBlankActive()) {
                         Log.w(tag, "Stream appears frozen (${timeSinceActivity}ms since activity)")
                         serverProvider()?.addLog("Stream timeout detected - attempting recovery")
 
-                        recover()
+                        recoverWithBackoff()
                     } else if (state.currentStreamName.isNotEmpty() && !state.pendingPlayRequest && !isBurnInBlankActive()) {
                         // Independent progress check: heartbeats can lie, currentTime cannot
                         webView.evaluateJavascript(
@@ -63,10 +86,11 @@ class StreamHealthMonitor(
                             if (t > lastVideoTime + 0.05 || t < lastVideoTime - 1.0) {
                                 lastVideoTime = t
                                 lastProgressAt = now
+                                if (t > 0.0) onPlaybackMoving()
                             } else if (now - lastProgressAt > streamTimeout && !state.pendingPlayRequest) {
                                 Log.w(tag, "No currentTime progress for ${now - lastProgressAt}ms (t=$t)")
                                 serverProvider()?.addLog("Watchdog: playback stuck at t=$t for ${(now - lastProgressAt) / 1000}s - reloading")
-                                recover()
+                                recoverWithBackoff()
                             }
                         }
                     }

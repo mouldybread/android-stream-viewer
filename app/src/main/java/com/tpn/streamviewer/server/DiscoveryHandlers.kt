@@ -3,6 +3,7 @@ package com.tpn.streamviewer.server
 import android.util.Log
 import androidx.core.content.edit
 import com.tpn.streamviewer.CameraConfig
+import com.tpn.streamviewer.data.CameraRepository
 import com.tpn.streamviewer.security.Redact
 import com.tpn.streamviewer.security.UrlCheck
 import com.tpn.streamviewer.security.UrlPolicy
@@ -17,8 +18,7 @@ internal class DiscoveryHandlers(
     private val state: ServerState,
     private val log: LogBuffer,
     private val urlPolicy: UrlPolicy,
-    private val getCameras: () -> List<CameraConfig>,
-    private val saveCameras: (List<CameraConfig>) -> Unit
+    private val cameras: CameraRepository
 ) {
     private val tag = "AndroidWebServer"
 
@@ -62,34 +62,32 @@ internal class DiscoveryHandlers(
                 )
             }
 
-            val existingCameras = getCameras()
-            val newCameras = mutableListOf<CameraConfig>()
-            var order = existingCameras.size
-
-            for (streamName in result.names) {
-                if (existingCameras.none { it.streamName == streamName }) {
-                    newCameras.add(
-                        CameraConfig(
-                            id = UUID.randomUUID().toString(),
-                            name = streamName.uppercase(Locale.ROOT),
-                            streamName = streamName,
-                            enabled = true,
-                            protocol = "mse",
-                            order = order++
+            // The network call is done; the read-modify-write below holds the camera lock.
+            val added = cameras.update { existing ->
+                var order = existing.size
+                var count = 0
+                for (streamName in result.names) {
+                    if (existing.none { it.streamName == streamName }) {
+                        existing.add(
+                            CameraConfig(
+                                id = UUID.randomUUID().toString(),
+                                name = streamName.uppercase(Locale.ROOT),
+                                streamName = streamName,
+                                enabled = true,
+                                protocol = "mse",
+                                order = order++
+                            )
                         )
-                    )
+                        count++
+                    }
                 }
+                count
             }
 
-            if (newCameras.isNotEmpty()) {
-                saveCameras(existingCameras + newCameras)
-                addLog("Imported ${newCameras.size} new cameras")
-            } else {
-                addLog("No new cameras found")
-            }
+            addLog(if (added > 0) "Imported $added new cameras" else "No new cameras found")
             Responses.success(
-                if (newCameras.isNotEmpty()) "Imported ${newCameras.size} cameras" else "No new cameras found",
-                "count" to newCameras.size
+                if (added > 0) "Imported $added cameras" else "No new cameras found",
+                "count" to added
             )
         } catch (e: ApiError) {
             Responses.error(e.status, e.message ?: "Request failed")

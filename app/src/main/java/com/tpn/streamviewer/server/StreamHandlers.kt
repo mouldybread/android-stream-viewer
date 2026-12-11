@@ -15,13 +15,14 @@ internal class StreamHandlers(
     private val state: ServerState,
     private val log: LogBuffer,
     private val urlPolicy: UrlPolicy,
-    private val onStreamConfig: (String, String, String) -> Unit,
+    private val onStreamConfig: (String, String, String) -> Boolean,
     private val onStop: () -> Unit
 ) {
     private val tag = "AndroidWebServer"
 
     private fun addLog(message: String) = log.add(message)
 
+    /** 200 when the screen plays it, 202 when the screen is not open and the command is kept. */
     fun handleStreamConfig(session: IHTTPSession): Response = guarded(log, tag, "Stream config") {
         val json = JsonBody.parseObject(extractPostData(session))
         val rawUrl = JsonBody.requireString(json, "go2rtcUrl")
@@ -36,18 +37,24 @@ internal class StreamHandlers(
         if (!CameraInput.isValidProtocol(protocol)) throw BadRequest("Invalid protocol")
 
         state.go2rtcServerUrl = go2rtcUrl
-        state.currentStreamName = streamName
-        state.currentProtocol = protocol
-
-        addLog("Playing: $streamName from ${Redact.url(go2rtcUrl)} (protocol: $protocol)")
-        onStreamConfig(go2rtcUrl, streamName, protocol)
-
-        Responses.success("Playing $streamName", "streamName" to streamName, "protocol" to protocol)
+        val shown = onStreamConfig(go2rtcUrl, streamName, protocol)
+        if (shown) {
+            state.currentStreamName = streamName
+            state.currentProtocol = protocol
+            addLog("Playing: $streamName from ${Redact.url(go2rtcUrl)} (protocol: $protocol)")
+            Responses.success("Playing $streamName", "streamName" to streamName, "protocol" to protocol)
+        } else {
+            addLog("Queued: $streamName (the screen is not open)")
+            Responses.queued(
+                "Queued: the Stream Viewer screen is not open. $streamName plays when it opens.",
+                "streamName" to streamName,
+                "protocol" to protocol
+            )
+        }
     }
 
     /** Stops a running tour and playback, and returns the screen to the idle placeholder. */
     fun handleStop(): Response = guarded(log, tag, "Stop") {
-        state.tourRunning = false
         state.currentStreamName = null
         state.currentProtocol = null
         addLog("Stop requested")
@@ -60,9 +67,10 @@ internal class StreamHandlers(
             put("playing", state.currentStreamName != null)
             put("streamName", state.currentStreamName ?: JSONObject.NULL)
             put("protocol", state.currentProtocol ?: JSONObject.NULL)
-            put("tourActive", state.tourRunning)
+            put("tourActive", state.isTourActive())
             put("go2rtcUrl", Redact.url(state.go2rtcServerUrl))
             put("defaultStream", state.defaultStreamName ?: JSONObject.NULL)
+            put("displayAttached", state.isDisplayAttached())
         }
         return newFixedLengthResponse(Response.Status.OK, "application/json", status.toString())
     }

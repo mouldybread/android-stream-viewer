@@ -1,6 +1,7 @@
 package com.tpn.streamviewer.server
 
 import com.tpn.streamviewer.CameraConfig
+import com.tpn.streamviewer.data.CameraRepository
 import com.tpn.streamviewer.security.CameraInput
 import fi.iki.elonen.NanoHTTPD.IHTTPSession
 import fi.iki.elonen.NanoHTTPD.Response
@@ -12,8 +13,7 @@ import java.util.UUID
 /** Camera list routes. */
 internal class CameraHandlers(
     private val log: LogBuffer,
-    private val getCameras: () -> List<CameraConfig>,
-    private val saveCameras: (List<CameraConfig>) -> Unit
+    private val cameras: CameraRepository
 ) {
     private val tag = "AndroidWebServer"
 
@@ -21,7 +21,7 @@ internal class CameraHandlers(
 
     fun handleGetCameras(): Response = guarded(log, tag, "Camera list") {
         val jsonArray = JSONArray()
-        getCameras().forEach { cam ->
+        cameras.loadCameras().forEach { cam ->
             jsonArray.put(JSONObject().apply {
                 put("id", cam.id)
                 put("name", cam.name)
@@ -35,7 +35,7 @@ internal class CameraHandlers(
     }
 
     fun handleGetCameraNames(): Response = guarded(log, tag, "Camera names") {
-        val names = CameraNames.join(getCameras().map { it.name })
+        val names = CameraNames.join(cameras.loadCameras().map { it.name })
         newFixedLengthResponse(Response.Status.OK, "text/plain", names)
     }
 
@@ -43,20 +43,21 @@ internal class CameraHandlers(
         val array = JsonBody.parseArray(extractPostData(session))
         if (array.length() > MAX_CAMERAS) throw BadRequest("Too many cameras")
 
-        val cameras = (0 until array.length()).map { i -> parseCamera(array, i) }
-        saveCameras(cameras)
-        addLog("Saved ${cameras.size} cameras")
-        Responses.success("Saved ${cameras.size} cameras", "count" to cameras.size)
+        val parsed = (0 until array.length()).map { i -> parseCamera(array, i) }
+        cameras.saveCameras(parsed)
+        addLog("Saved ${parsed.size} cameras")
+        Responses.success("Saved ${parsed.size} cameras", "count" to parsed.size)
     }
 
     fun handleToggleCamera(cameraId: String): Response = guarded(log, tag, "Toggle camera") {
         if (!CameraInput.isValidId(cameraId)) throw BadRequest("Invalid camera id")
 
-        val cameras = getCameras().toMutableList()
-        val camera = cameras.find { it.id == cameraId } ?: throw NotFound("Camera not found")
-
-        camera.enabled = !camera.enabled
-        saveCameras(cameras)
+        // Read, flip and write under one lock, so two toggles or a scan cannot overwrite each other.
+        val camera = cameras.update { list ->
+            val found = list.find { it.id == cameraId } ?: throw NotFound("Camera not found")
+            found.enabled = !found.enabled
+            found.copy()
+        }
         addLog("Toggled camera ${camera.name}: ${if (camera.enabled) "enabled" else "disabled"}")
 
         Responses.success(

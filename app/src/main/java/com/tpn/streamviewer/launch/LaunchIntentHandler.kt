@@ -27,6 +27,18 @@ class LaunchIntentHandler(
         null
     }
 
+    /**
+     * The server lives in the service and may not be up yet on a cold start, so the saved address
+     * is read from the same preferences file the server uses.
+     */
+    private fun go2rtcUrl(): String {
+        val live = serverProvider()?.getSavedGo2rtcUrl().orEmpty()
+        if (live.isNotEmpty()) return live
+        val prefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+        val saved = synchronized(prefs) { prefs.getString("go2rtc_server_url", "") ?: "" }
+        return saved.ifEmpty { state.currentGo2rtcUrl }
+    }
+
     fun handleIntent(intent: Intent?) {
         if (intent == null) return
         val cameraName = requestedCamera(intent) ?: return
@@ -41,7 +53,7 @@ class LaunchIntentHandler(
             return
         }
 
-        val serverUrl = serverProvider()?.getSavedGo2rtcUrl() ?: state.currentGo2rtcUrl
+        val serverUrl = go2rtcUrl()
         if (serverUrl.isEmpty()) {
             Log.e(tag, "No go2rtc server URL configured")
             Toast.makeText(context, "Error: No server URL configured", Toast.LENGTH_LONG).show()

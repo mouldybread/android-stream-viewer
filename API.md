@@ -1,6 +1,8 @@
 # Stream Viewer API
 
-The server listens on port 9090 of the device: `http://<DEVICE_IP>:9090`. Use the device's IP address, not a hostname; requests with another `Host` header are refused with 403.
+The server listens on port 9090 of the device: `http://<DEVICE_IP>:9090`. Use the device's IP address, not a hostname; requests with another `Host` header are refused with 403. The port never changes: if 9090 is busy the app keeps retrying it.
+
+The server runs in a background service with a notification, so it answers when the Stream Viewer screen is closed and after a reboot. Commands that need the screen (play, tour) are kept until it opens, see 202 below.
 
 ## Access
 
@@ -17,6 +19,7 @@ The examples use `curl.exe`, which is what Windows ships. In PowerShell, put JSO
 | Status | Meaning |
 |---|---|
 | 200 | Done. |
+| 202 | Accepted but waiting: the Stream Viewer screen is not open, so the play or tour command is kept and runs when it opens. The body has `queued: true`. |
 | 400 | Bad JSON, a missing or wrong-typed field, a value that is not allowed, or a go2rtc address that is refused. |
 | 401 | No code, or a wrong code. |
 | 403 | Wrong `Host` or `Origin`. |
@@ -25,7 +28,7 @@ The examples use `curl.exe`, which is what Windows ships. In PowerShell, put JSO
 | 411 | A body without `Content-Length`. |
 | 413 | A body over 64 KiB. |
 | 429 | Too many wrong codes. `Retry-After` gives the seconds to wait. |
-| 500 | A real failure, for example go2rtc cannot be reached. The message is generic. |
+| 500 | A real failure, for example go2rtc cannot be reached or the camera list could not be saved. The message is generic. |
 
 A browser that opens a page without signing in is sent to `/login.html` (302).
 
@@ -83,13 +86,13 @@ curl.exe -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/camera-names
 
 ### POST /api/cameras
 
-Replaces the whole camera list. The body is a JSON array of up to 200 objects. Each object needs `name` and `streamName` (strings, 1 to 128 characters). Optional: `id` (letters, digits, `_` and `-`, up to 64; a new one is made when left out), `protocol` (`mse`, `webrtc` or `auto`; default `mse`), `enabled` (default true), `order` (a whole number; default the position). A problem names the camera, for example `Camera 2: Invalid stream name`. Returns `count`.
+Replaces the whole camera list. The body is a JSON array of up to 200 objects. Each object needs `name` and `streamName` (strings, 1 to 128 characters). Optional: `id` (letters, digits, `_` and `-`, up to 64; a new one is made when left out), `protocol` (`mse`, `webrtc` or `auto`; default `mse`), `enabled` (default true), `order` (a whole number; default the position). A problem names the camera, for example `Camera 2: Invalid stream name`. Returns `count`. 500 when the list could not be written.
 
 Required fields: none
 
 ### POST /api/camera/{id}/toggle
 
-Turns a camera on or off. 400 for an id with characters that are not allowed, 404 for an id that is not saved. Returns `cameraId`, `cameraName` and `enabled`.
+Turns a camera on or off. The change is made under a lock, so two toggles or a scan at the same time cannot overwrite each other. 400 for an id with characters that are not allowed, 404 for an id that is not saved. Returns `cameraId`, `cameraName` and `enabled`.
 
 Required fields: none
 
@@ -99,7 +102,7 @@ curl.exe -X POST -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/camera/a
 
 ### POST /api/config
 
-Plays a stream. `go2rtcUrl` must be the go2rtc server saved in the app or another private network address; internet addresses are refused with 400. Optional: `protocol` (`mse`, `webrtc` or `auto`; default `mse`). Returns `streamName` and `protocol`.
+Plays a stream. `go2rtcUrl` must be the go2rtc server saved in the app or another private network address; internet addresses are refused with 400. Optional: `protocol` (`mse`, `webrtc` or `auto`; default `mse`). Returns `streamName` and `protocol` with 200 when the screen plays it. When the screen is not open the answer is 202 with `queued: true`, and the stream plays when the screen opens.
 
 Required fields: go2rtcUrl, streamName
 
@@ -139,7 +142,7 @@ curl.exe -X POST -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/scan-cam
 
 ### GET /api/status
 
-Returns `playing`, `streamName`, `protocol`, `tourActive`, `go2rtcUrl` (credentials removed) and `defaultStream`.
+Returns `playing`, `streamName`, `protocol`, `tourActive`, `go2rtcUrl` (credentials removed), `defaultStream` and `displayAttached`. `displayAttached` is false when the Stream Viewer screen is closed; nothing plays then, and `playing` is false.
 
 Required fields: none
 
@@ -149,7 +152,7 @@ curl.exe -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/status
 
 ### POST /api/stop
 
-Stops a running tour and playback, and returns the TV to the idle screen. It is a 200 when nothing was playing. Returns `playing: false` and `tourActive: false`.
+Stops a running tour and playback, and returns the TV to the idle screen. It is a 200 when nothing was playing, and it drops a command that was kept for a screen that is not open. Returns `playing: false` and `tourActive: false`.
 
 Required fields: none
 
@@ -159,7 +162,7 @@ curl.exe -X POST -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/stop
 
 ### POST /api/tour/start
 
-Starts the tour over the enabled cameras; 400 when none is enabled. Optional: `duration`, a whole number of seconds from 1 to 3600 (default 10). A tour never switches faster than every 5 seconds. Returns `cameraCount` and `duration`. The body can be left out.
+Starts the tour over the enabled cameras; 400 when none is enabled. Optional: `duration`, a whole number of seconds from 1 to 3600 (default 10). A tour never switches faster than every 5 seconds. Returns `cameraCount` and `duration`. The body can be left out. When the screen is not open the answer is 202 with `queued: true` and the tour starts when it opens.
 
 Required fields: none
 
@@ -179,7 +182,7 @@ curl.exe -X POST -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/tour/sto
 
 ### GET /api/tour/status
 
-Returns `active`, `cameraCount` and `currentStream`.
+Returns `active`, `cameraCount` and `currentStream`. `active` is read from the tour itself, so it is false as soon as the tour ends for any reason.
 
 Required fields: none
 
@@ -229,7 +232,7 @@ curl.exe -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/burn-in/status
 
 ### POST /api/burn-in/toggle
 
-Turns burn-in protection on or off. `enabled` must be true or false.
+Turns burn-in protection on or off. `enabled` must be true or false. The setting is saved and takes effect on the screen at once, or when the screen opens.
 
 Required fields: enabled
 
@@ -252,3 +255,4 @@ adb shell am start -n com.tpn.streamviewer/.MainActivity --es camera_name "FRONT
 - Field types are checked. `POST /api/tour/start` rejects a `duration` outside 1 to 3600 instead of clamping it, and `POST /api/default` needs the `streamName` field.
 - `protocol` accepts only `mse`, `webrtc` and `auto`.
 - `GET /api/camera-names` replaces commas inside names with spaces.
+- The server runs in a foreground service with a notification, starts after a reboot, and stays on port 9090. A play or tour command sent while the screen is closed answers 202. `GET /api/status` has `displayAttached`.

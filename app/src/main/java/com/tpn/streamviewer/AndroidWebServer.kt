@@ -2,6 +2,7 @@ package com.tpn.streamviewer
 
 import android.content.Context
 import android.util.Log
+import com.tpn.streamviewer.data.CameraRepository
 import com.tpn.streamviewer.net.DeviceAddresses
 import com.tpn.streamviewer.security.AccessControl
 import com.tpn.streamviewer.security.GuardResult
@@ -29,18 +30,23 @@ import fi.iki.elonen.NanoHTTPD
 import org.json.JSONObject
 
 /**
- * NanoHTTPD shell: the request guard, the routing table and the small public surface
- * MainActivity uses. Every request goes through [RequestGuard] before any route runs.
+ * NanoHTTPD shell: the request guard, the routing table and the small public surface the app
+ * uses. Every request goes through [RequestGuard] before any route runs. The server is owned by
+ * the foreground service; it reaches the screen only through the callbacks it is given.
+ *
+ * [onStreamConfig] and [onTourStart] return true when the screen took the command and false when
+ * it was kept for later (the API answers 202).
  */
 class AndroidWebServer(
     port: Int,
     context: Context,
-    onStreamConfig: (String, String, String) -> Unit,
-    onTourStart: (List<CameraConfig>, Int) -> Unit,
+    cameras: CameraRepository,
+    onStreamConfig: (String, String, String) -> Boolean,
+    onTourStart: (List<CameraConfig>, Int) -> Boolean,
     onTourStop: () -> Unit,
     onStop: () -> Unit,
-    getCameras: () -> List<CameraConfig>,
-    saveCameras: (List<CameraConfig>) -> Unit
+    tourActive: () -> Boolean,
+    displayAttached: () -> Boolean
 ) : NanoHTTPD(port) {
 
     private val tag = "AndroidWebServer"
@@ -53,10 +59,10 @@ class AndroidWebServer(
     private val urlPolicy = UrlPolicy({ state.go2rtcServerUrl })
 
     private val authHandlers = AuthHandlers(LoginService(access, limiter), access, logs)
-    private val cameraHandlers = CameraHandlers(logs, getCameras, saveCameras)
+    private val cameraHandlers = CameraHandlers(logs, cameras)
     private val streamHandlers = StreamHandlers(state, logs, urlPolicy, onStreamConfig, onStop)
-    private val tourHandlers = TourHandlers(state, logs, getCameras, onTourStart, onTourStop)
-    private val discoveryHandlers = DiscoveryHandlers(state, logs, urlPolicy, getCameras, saveCameras)
+    private val tourHandlers = TourHandlers(state, logs, cameras, onTourStart, onTourStop)
+    private val discoveryHandlers = DiscoveryHandlers(state, logs, urlPolicy, cameras)
     private val burnInHandlers = BurnInHandlers(state, logs)
     private val assetServer = AssetServer(context, logs)
     private val streamPage = StreamPage(context, logs)
@@ -66,6 +72,9 @@ class AndroidWebServer(
 
     init {
         setAsyncRunner(BoundedAsyncRunner())
+
+        state.tourActiveProvider = tourActive
+        state.displayAttachedProvider = displayAttached
 
         // The code exists from the first start, so the on-device screen can show it.
         access.currentCode()
