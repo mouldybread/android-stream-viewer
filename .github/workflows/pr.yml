@@ -1,0 +1,207 @@
+name: PR
+
+# P6 (#9). Replaces the minimal build workflow from P0 (#3).
+#
+# Jobs: build (version rules, unit tests, debug build, lint), web tests (Node and the API
+# contract), CodeQL and dependency review. `PR gate` is the one check a ruleset should require.
+# It lists each job's result, names the failed and skipped ones, and fails on a draft pull
+# request on purpose, so a draft cannot be merged by accident.
+#
+# Lint reports but does not block yet: main has findings and no baseline. The report is an
+# artifact. The Android emulator job comes with the next part of P6.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build, lint and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Full history: the version rules read the git tags.
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      # gradlew may be committed without the executable bit, so it runs through bash.
+      - name: Version rules
+        run: bash scripts/ci/test-version-rules.sh
+
+      - name: Unit tests
+        run: bash ./gradlew --stacktrace :app:testDebugUnitTest
+
+      - name: Assemble debug
+        run: bash ./gradlew --stacktrace :app:assembleDebug
+
+      - name: Lint (reports, does not block yet)
+        continue-on-error: true
+        run: bash ./gradlew --stacktrace :app:lintDebug
+
+      - name: Upload lint report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  web-tests:
+    name: Web and API tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # The runner image includes Node and Python, so these checks need no extra action or install.
+      - name: Web tests (page, theme, polling, actions, stream page)
+        run: node --test app/src/test/web/*.test.js
+
+      - name: API contract check
+        run: python3 scripts/ci/ha-contract.py
+
+  codeql:
+    name: CodeQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          languages: java-kotlin
+          build-mode: manual
+
+      # CodeQL watches the build, so nothing may come from a cache: clean, no daemon, no build cache.
+      - name: Build for CodeQL
+        run: bash ./gradlew --no-daemon --no-build-cache --stacktrace clean :app:assembleDebug
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          category: /language:java-kotlin
+
+  dependency-review:
+    name: Dependency review
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # Compares with the snapshot that dependency-submission.yml uploads from main. Until that
+      # has run once on main, the first pull request may warn or fail here.
+      - name: Review dependencies
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+
+  gate:
+    name: PR gate
+    if: ${{ always() && github.event_name == 'pull_request' }}
+    needs: [build, web-tests, codeql, dependency-review]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the results
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+
+          needs = json.loads(os.environ["NEEDS"])
+          lines = []
+          failed, skipped, other = [], [], []
+          for name, info in sorted(needs.items()):
+              result = info.get("result")
+              lines.append(f"| {name} | {result} |")
+              if result == "success":
+                  continue
+              if result == "failure":
+                  failed.append(name)
+              elif result == "skipped":
+                  skipped.append(name)
+              else:
+                  other.append(f"{name} ({result})")
+
+          problems = []
+          if failed:
+              problems.append("failed: " + ", ".join(failed))
+          if skipped:
+              problems.append("skipped: " + ", ".join(skipped))
+          if other:
+              problems.append("did not finish: " + ", ".join(other))
+          if os.environ.get("IS_DRAFT") == "true":
+              problems.append("this is a draft pull request")
+
+          summary = ["## PR gate", "", "| Job | Result |", "|---|---|"] + lines + [""]
+          summary.append("**Failed.** " + "; ".join(problems) if problems else "**All required jobs passed.**")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              out.write("\n".join(summary) + "\n")
+
+          print("\n".join(lines))
+          if problems:
+              print("PR gate failed -> " + "; ".join(problems))
+              sys.exit(1)
+          print("PR gate passed")
+          PY
