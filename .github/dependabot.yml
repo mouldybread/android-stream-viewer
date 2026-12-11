@@ -1,0 +1,44 @@
+# Weekly updates for the Gradle build and the GitHub Actions. Pull requests are never merged
+# automatically. Kotlin and AGP major versions are bumped by hand, together.
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: deps
+    groups:
+      androidx:
+        patterns:
+          - "androidx.*"
+      kotlin:
+        patterns:
+          - "org.jetbrains.kotlin*"
+          - "org.jetbrains.kotlinx*"
+      agp:
+        patterns:
+          - "com.android.*"
+      other:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "org.jetbrains.kotlin*"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "com.android.*"
+        update-types:
+          - "version-update:semver-major"
+      # CodeQL does not support Kotlin 2.4.30 or later yet.
+      - dependency-name: "org.jetbrains.kotlin*"
+        versions:
+          - ">=2.4.30"
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: ci

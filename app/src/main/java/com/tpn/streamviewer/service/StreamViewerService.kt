@@ -151,7 +151,6 @@ class StreamViewerService : Service() {
     }
 
     private fun createChannel() {
-        if (Build.VERSION.SDK_INT < 26) return
         val channel = NotificationChannel(CHANNEL_ID, "Web server", NotificationManager.IMPORTANCE_LOW)
         channel.description = "Shows that the Stream Viewer web server is running"
         getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
