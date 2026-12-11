@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.KeyEvent
+import android.view.SurfaceView
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -32,9 +33,11 @@ import androidx.core.view.WindowCompat
 import com.tpn.streamviewer.burnin.BurnInController
 import com.tpn.streamviewer.data.CameraStore
 import com.tpn.streamviewer.launch.LaunchIntentHandler
+import com.tpn.streamviewer.player.NativePlayback
 import com.tpn.streamviewer.player.PlaceholderScreen
 import com.tpn.streamviewer.player.PlaybackStopper
 import com.tpn.streamviewer.player.PlayerController
+import com.tpn.streamviewer.player.PlayerSettings
 import com.tpn.streamviewer.player.PlayerState
 import com.tpn.streamviewer.player.StreamPageBridge
 import com.tpn.streamviewer.security.AccessCodeScreen
@@ -81,6 +84,7 @@ class MainActivity : AppCompatActivity() {
             ipTextView = findViewById(R.id.ipTextView)
             statusOverlay = findViewById(R.id.statusOverlay)
             errorTextView = findViewById(R.id.errorTextView)
+            val nativeSurface: SurfaceView = findViewById(R.id.nativeSurface)
 
             webView.setBackgroundColor(Color.BLACK)
 
@@ -91,6 +95,16 @@ class MainActivity : AppCompatActivity() {
             cameraStore = CameraStore(applicationContext)
             playerState = PlayerState()
             placeholder = PlaceholderScreen(this, webView, ipTextView) { ServerHolder.PORT }
+            // The player settings share the stream settings file with the server.
+            val playerSettings = PlayerSettings(getSharedPreferences("stream_settings", Context.MODE_PRIVATE))
+            val nativePlayback = NativePlayback(
+                this,
+                webView,
+                nativeSurface,
+                statusOverlay,
+                playerState,
+                playerSettings
+            ) { ServerHolder.server }
             player = PlayerController(
                 this,
                 webView,
@@ -98,6 +112,7 @@ class MainActivity : AppCompatActivity() {
                 errorTextView,
                 ipTextView,
                 playerState,
+                nativePlayback,
                 { ServerHolder.server },
                 { burnIn.burnInBlankActive }
             )
@@ -305,6 +320,7 @@ class MainActivity : AppCompatActivity() {
         try {
             webView.onPause()
             webView.pauseTimers()
+            player.suspendNative()
         } catch (e: Exception) {
             Log.e(tag, "Error in onPause", e)
         }
@@ -315,6 +331,7 @@ class MainActivity : AppCompatActivity() {
         try {
             webView.onResume()
             webView.resumeTimers()
+            player.resumeNative()
         } catch (e: Exception) {
             Log.e(tag, "Error in onResume", e)
         }
@@ -326,10 +343,12 @@ class MainActivity : AppCompatActivity() {
             display?.let { ServerHolder.display.detach(it) }
             display = null
             ServerHolder.server?.updatePlaybackState(null, null)
+            ServerHolder.server?.setPlaybackMetricsProvider(null)
 
             mainHandler.removeCallbacksAndMessages(null)
             if (::accessOverlay.isInitialized) accessOverlay.release()
             player.cancelScheduledPlayAndReload()
+            player.releaseNative()
             tour.release()
             burnIn.release()
             player.stopHealthMonitoring()

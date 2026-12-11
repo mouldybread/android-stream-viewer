@@ -142,7 +142,7 @@ curl.exe -X POST -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/scan-cam
 
 ### GET /api/status
 
-Returns `playing`, `streamName`, `protocol`, `tourActive`, `go2rtcUrl` (credentials removed), `defaultStream`, `displayAttached`, `player`, `lowPower` and `playback`. `displayAttached` is false when the Stream Viewer screen is closed; nothing plays then, and `playing` is false. `player` and `lowPower` are the saved settings (see `GET /api/settings`). `playback` is an object with `player`, `droppedFrames`, `totalFrames`, `fps`, `width`, `height`, `codec`, `transport`, `liveEdgeLagMs` and `reconnects`. A value the player cannot report is `null`, never a guess, and `playback.player` is `null` until a player on the screen has reported.
+Returns `playing`, `streamName`, `protocol`, `tourActive`, `go2rtcUrl` (credentials removed), `defaultStream`, `displayAttached`, `player`, `lowPower` and `playback`. `displayAttached` is false when the Stream Viewer screen is closed; nothing plays then, and `playing` is false. `player` and `lowPower` are the saved settings (see `GET /api/settings`). `playback` says what the screen is doing and has `player`, `droppedFrames`, `totalFrames`, `fps`, `width`, `height`, `codec`, `transport`, `liveEdgeLagMs` and `reconnects`. `playback.player` is the player in use (`webview` or `media3`), which differs from `player` when the Media3 player failed for a camera and the app fell back to the WebView. A value the player cannot report is `null`, never a guess: the Media3 player reports everything except `totalFrames`; the WebView reports only `player`. See `docs/design/playback.md`.
 
 Required fields: none
 
@@ -222,7 +222,7 @@ curl.exe -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/settings
 
 ### POST /api/settings
 
-Saves one or both playback settings. `player` is `webview` or `media3`, in any letter case; `lowPower` is true or false. A field that is left out keeps its value. 400 when neither field is sent or a value is not allowed. Returns `player` and `lowPower`. The settings are saved now; the Media3 player and low-power playback are added in later releases, so until then the WebView plays whatever is saved.
+Saves one or both playback settings. `player` is `webview` or `media3`, in any letter case; `lowPower` is true or false. A field that is left out keeps its value. 400 when neither field is sent or a value is not allowed. Returns `player` and `lowPower`. The setting is read when a stream starts, so it applies to the next camera that starts, not to the one on screen. With `media3` the device plays the stream over RTSP from go2rtc (port 8554 must be reachable from the device); if that fails three times in a row for a camera, the app plays that camera with the WebView for 30 minutes and then tries Media3 again. `lowPower` is saved but changes nothing yet.
 
 Required fields: none
 
@@ -276,4 +276,4 @@ adb shell am start -n com.tpn.streamviewer/.MainActivity --es camera_name "FRONT
 - `protocol` accepts only `mse`, `webrtc` and `auto`.
 - `GET /api/camera-names` replaces commas inside names with spaces.
 - The server runs in a foreground service with a notification, starts after a reboot, and stays on port 9090. A play or tour command sent while the screen is closed answers 202. `GET /api/status` has `displayAttached`.
-- `GET` and `POST /api/settings` are new (`player`, `lowPower`), and `GET /api/status` has `player`, `lowPower` and `playback`. All are additions; nothing was removed.
+- `GET` and `POST /api/settings` are new (`player`, `lowPower`), and `GET /api/status` has `player`, `lowPower` and `playback`. All are additions; nothing was removed. The Media3 player is opt-in; the WebView stays the default.

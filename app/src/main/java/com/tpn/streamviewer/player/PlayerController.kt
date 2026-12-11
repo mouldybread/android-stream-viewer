@@ -12,7 +12,11 @@ import android.widget.TextView
 import android.widget.Toast
 import com.tpn.streamviewer.AndroidWebServer
 
-/** Starting, switching and reloading the stream. Moved from MainActivity (playStream and related). */
+/**
+ * Starting, switching and reloading the stream. Moved from MainActivity (playStream and related).
+ * A stream is shown either by the WebView page or, when the saved player is media3, by
+ * [NativePlayback]; the choice is made for every play request.
+ */
 class PlayerController(
     private val activity: Activity,
     private val webView: WebView,
@@ -20,6 +24,7 @@ class PlayerController(
     private val errorTextView: TextView,
     private val ipTextView: TextView,
     private val state: PlayerState,
+    private val native: NativePlayback,
     private val serverProvider: () -> AndroidWebServer?,
     isBurnInBlankActive: () -> Boolean
 ) {
@@ -39,6 +44,12 @@ class PlayerController(
         recoverWithFullReload()
     }
 
+    init {
+        // After the native player gives up on a camera the same stream is played again, and the
+        // selector then sends it to the WebView.
+        native.onFailed = { recoverWithFullReload() }
+    }
+
     fun recoverWithFullReload() {
         playStream(state.currentGo2rtcUrl, state.currentStreamName, state.currentProtocol, forceFullReload = true)
     }
@@ -49,6 +60,7 @@ class PlayerController(
         scheduledReloadRunnable?.let { reloadHandler.removeCallbacks(it) }
         scheduledPlayRunnable?.let { playStreamHandler.removeCallbacks(it) }
         state.pendingPlayRequest = false
+        native.stop()
     }
 
     /** The first two lines of MainActivity.onDestroy. */
@@ -59,6 +71,23 @@ class PlayerController(
 
     fun stopHealthMonitoring() {
         health.stop()
+    }
+
+    /** Burn-in blank: the native picture must go too, the WebView page is blanked by the caller. */
+    fun stopNative() {
+        native.stop()
+    }
+
+    fun suspendNative() {
+        native.suspend()
+    }
+
+    fun resumeNative() {
+        native.resume()
+    }
+
+    fun releaseNative() {
+        native.release()
     }
 
     private fun cleanupWebView() {
@@ -118,12 +147,30 @@ class PlayerController(
         state.currentStreamName = streamName
         state.currentProtocol = protocol
         serverProvider()?.updatePlaybackState(streamName, protocol, go2rtcUrl)
+        // The server instance can change (the service restarts it), so it is told every time.
+        serverProvider()?.setPlaybackMetricsProvider { native.metrics() }
 
         try {
             Log.d(tag, "=== Play Stream Request ===")
             Log.d(tag, "go2rtc URL: $go2rtcUrl")
             Log.d(tag, "Stream Name: $streamName")
             Log.d(tag, "Protocol: $protocol")
+
+            statusOverlay.visibility = View.VISIBLE
+            errorTextView.visibility = View.GONE
+            ipTextView.visibility = View.GONE
+
+            health.stop()
+
+            if (native.wants(streamName)) {
+                scheduledReloadRunnable?.let { reloadHandler.removeCallbacks(it) }
+                state.pendingPlayRequest = false
+                Log.d(tag, "Playing with the native player")
+                native.start(PlayRequest(go2rtcUrl, streamName, protocol, native.lowPower()))
+                return
+            }
+            // Not native: make sure the WebView is the visible layer again.
+            native.stop()
 
             var normalizedUrl = go2rtcUrl.trim().trimEnd('/')
 
@@ -142,12 +189,6 @@ class PlayerController(
 
             Log.d(tag, "Normalized URL: $normalizedUrl")
             Log.d(tag, "WebSocket URL: $streamUrl")
-
-            statusOverlay.visibility = View.VISIBLE
-            errorTextView.visibility = View.GONE
-            ipTextView.visibility = View.GONE
-
-            health.stop()
 
             if (canAttemptInPlaceSwitch) {
                 val escapedUrl = streamUrl

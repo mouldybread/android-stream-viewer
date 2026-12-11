@@ -83,6 +83,8 @@ class BurnInController(
         serverProvider()?.addLog("Burn-in protection: Screen blanked")
 
         activity.runOnUiThread {
+            // A native picture is on its own layer: stop it so the WebView, blanked below, is what shows.
+            player.stopNative()
             webView.loadDataWithBaseURL(null, "", "text/html", "UTF-8", null)
         }
 
