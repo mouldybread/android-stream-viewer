@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stream Viewer - Sign in</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="container login-container">
+    <h1>📹 Stream Viewer Control</h1>
+    <p class="subtitle">Enter the 6-digit access code shown on the device</p>
+    <div class="section">
+        <form id="login-form" autocomplete="off" novalidate>
+            <div class="form-group">
+                <label for="code">Access code</label>
+                <input type="text" id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="000000">
+            </div>
+            <div id="login-error" class="error-text hidden" role="alert"></div>
+            <div class="button-row">
+                <button type="submit" id="login-button">Sign in</button>
+            </div>
+        </form>
+    </div>
+</div>
+<script src="login.js"></script>
+</body>
+</html>
