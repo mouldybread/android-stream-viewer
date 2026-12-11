@@ -8,6 +8,7 @@ Home Assistant integration for Android Stream Viewer with support for intent-bas
 
 ## Table of Contents
 - [Setup](#setup)
+- [Access Code](#access-code)
 - [Intent-Based Camera Launch](#intent-based-camera-launch)
 - [Features](#features)
 - [Sensors](#sensors)
@@ -22,7 +23,24 @@ Home Assistant integration for Android Stream Viewer with support for intent-bas
 - Android Stream Viewer app installed and running
 - go2rtc server configured
 - Home Assistant with REST integration enabled
+- The 6-digit access code of Stream Viewer (see [Access Code](#access-code))
 - (Optional) Display Launcher app for intent-based launching
+
+### Access Code
+
+Every request to Stream Viewer needs its 6-digit access code in the `X-Access-Code` header. The code opens on the TV the first time the app starts. Later, hold the select button on the remote for about a second to show it again. **New code** on that screen replaces it, and then you must update the secret below.
+
+Put the code in `secrets.yaml` so it is not written into every example:
+
+```yaml
+stream_viewer_access_code: "123456"
+# Only if you use intent launching through Display Launcher (it has its own code)
+display_launcher_access_code: "654321"
+```
+
+Use the device's **IP address** in every URL below, not a hostname. Requests with another `Host` header are refused.
+
+> A wrong code counts as a failed attempt. Five wrong codes lock that address for a minute, and Home Assistant polls often, so a mistyped secret locks it out quickly. If the sensors turn `unavailable` after you change the code, check the secret first.
 
 ### 1. Add REST Commands (configuration.yaml)
 
@@ -35,13 +53,17 @@ rest_command:
     url: "http://<DEVICE_IP>:9090/api/config"
     method: POST
     content_type: "application/json"
+    headers:
+      X-Access-Code: !secret stream_viewer_access_code
     payload: >
       {"go2rtcUrl": "http://<GO2RTC_IP>:1984", "streamName": "{{ camera }}", "protocol": "{{ protocol | default('mse') }}"}
-# Launch app with intent (requires display launcher app)
+# Launch app with intent (requires display launcher app, which has its own access code)
   launch_app_with_intent:
     url: "http://<DEVICE_IP>:9091/api/launch-intent"
     method: POST
     content_type: "application/json"
+    headers:
+      X-Access-Code: !secret display_launcher_access_code
     payload: '{"packageName": "{{ package_name }}", "action": "{{ action }}", "data": "{{ data }}", "extra_string": "{{ extra_string | default("") }}"}'
     timeout: 10
 # Play default camera
@@ -49,32 +71,44 @@ rest_command:
     url: "http://<DEVICE_IP>:9090/api/config"
     method: POST
     content_type: "application/json"
+    headers:
+      X-Access-Code: !secret stream_viewer_access_code
     payload: >
       {"go2rtcUrl": "http://<GO2RTC_IP>:1984", "streamName": "{{ state_attr('sensor.stream_viewer_status', 'defaultStream') }}", "protocol": "mse"}
 # Stop stream
   stream_viewer_stop:
     url: "http://<DEVICE_IP>:9090/api/tour/stop"
     method: POST
+    headers:
+      X-Access-Code: !secret stream_viewer_access_code
 # Start tour
   stream_viewer_tour_start:
     url: "http://<DEVICE_IP>:9090/api/tour/start"
     method: POST
     content_type: "application/json"
+    headers:
+      X-Access-Code: !secret stream_viewer_access_code
     payload: >
       {"duration": {{ duration | default(10) }}}
 # Stop tour
   stream_viewer_tour_stop:
     url: "http://<DEVICE_IP>:9090/api/tour/stop"
     method: POST
+    headers:
+      X-Access-Code: !secret stream_viewer_access_code
 # Toggle camera enabled/disabled
   stream_viewer_toggle_camera:
     url: "http://<DEVICE_IP>:9090/api/camera/{{ camera_id }}/toggle"
     method: POST
+    headers:
+      X-Access-Code: !secret stream_viewer_access_code
 # Set default camera
   stream_viewer_set_default:
     url: "http://<DEVICE_IP>:9090/api/default"
     method: POST
     content_type: "application/json"
+    headers:
+      X-Access-Code: !secret stream_viewer_access_code
     payload: >
       {"streamName": "{{ camera }}"}
 # Toggle burn-in protection
@@ -82,17 +116,23 @@ rest_command:
     url: "http://<DEVICE_IP>:9090/api/burn-in/toggle"
     method: POST
     content_type: "application/json"
+    headers:
+      X-Access-Code: !secret stream_viewer_access_code
     payload: >
       {"enabled": {{ enabled | lower }}}
 ```
 
+`go2rtcUrl` must be the go2rtc server saved in Stream Viewer, or another private network address. Addresses on the internet are refused.
+
 ### 2. Add REST Sensors (rest.yaml)
 
-Replace `<DEVICE_IP>` with your Android device's IP address.
+Replace `<DEVICE_IP>` with your Android device's IP address. Each sensor sends the access code in the `headers` block.
 
 #### Camera names (dynamic list)
 ```yaml
   - resource: http://<DEVICE_IP>:9090/api/camera-names
+    headers:
+      X-Access-Code: !secret stream_viewer_access_code
     scan_interval: 60
     sensor:
       name: "Stream Viewer Camera Names"
@@ -102,6 +142,8 @@ Replace `<DEVICE_IP>` with your Android device's IP address.
 #### Full camera data (JSON with IDs, protocols, order, etc.)
 ```yaml
   - resource: http://<DEVICE_IP>:9090/api/cameras
+    headers:
+      X-Access-Code: !secret stream_viewer_access_code
     scan_interval: 120
     sensor:
       name: "Stream Viewer Camera List"
@@ -112,6 +154,8 @@ Replace `<DEVICE_IP>` with your Android device's IP address.
 #### Current playback status
 ```yaml
   - resource: http://<DEVICE_IP>:9090/api/status
+    headers:
+      X-Access-Code: !secret stream_viewer_access_code
     scan_interval: 10
     sensor:
       name: "Stream Viewer Status"
@@ -129,6 +173,8 @@ Replace `<DEVICE_IP>` with your Android device's IP address.
 #### Tour status
 ```yaml
   - resource: http://<DEVICE_IP>:9090/api/tour/status
+    headers:
+      X-Access-Code: !secret stream_viewer_access_code
     scan_interval: 30
     sensor:
       name: "Stream Viewer Tour Status"
@@ -143,6 +189,8 @@ Replace `<DEVICE_IP>` with your Android device's IP address.
 #### Burn-in protection status
 ```yaml
   - resource: http://<DEVICE_IP>:9090/api/burn-in/status
+    headers:
+      X-Access-Code: !secret stream_viewer_access_code
     scan_interval: 300
     sensor:
       name: "Stream Viewer Burn-In Protection"
@@ -157,12 +205,13 @@ Replace `<DEVICE_IP>` with your Android device's IP address.
 #### Server logs (optional - for debugging)
 ```yaml
   - resource: http://<DEVICE_IP>:9090/api/logs
+    headers:
+      X-Access-Code: !secret stream_viewer_access_code
     scan_interval: 60
     sensor:
       name: "Stream Viewer Logs"
       unique_id: stream_viewer_logs
-      value_template: "{{ value.split('
-') | length }} lines"
+      value_template: "{{ value.split('\n') | length }} lines"
 ```
 
 ### 3. Add Input Select (input_select.yaml)
@@ -356,11 +405,14 @@ Intent-based launching allows you to directly open the Stream Viewer app with a 
 ### Requirements
 - Display Launcher app installed on the same device
 - Display Launcher configured and running on port 9091
+- Display Launcher's own access code in `secrets.yaml` (`display_launcher_access_code`)
 
 ### How It Works
 1. Home Assistant sends an intent request to the Display Launcher app
 2. Display Launcher launches Stream Viewer with the specified camera name as an intent extra
 3. Stream Viewer receives the intent and automatically loads the requested camera
+
+The intent can only pick a camera that is already saved in Stream Viewer. It does not need Stream Viewer's access code.
 
 ### Advantages Over API Method
 - Works even if Stream Viewer is not running
@@ -570,6 +622,7 @@ cards:
 - Server log access for debugging
 - **Intent-based camera launching** (requires Display Launcher app)
 - Persistent go2rtc server URL configuration
+- Access code on every API call, shown and replaced on the TV
 
 ### Use Cases
 - Display front door camera on doorbell press
@@ -583,9 +636,20 @@ cards:
 
 ## Troubleshooting
 
+### Everything returns 401 or the sensors are unavailable
+1. Check `stream_viewer_access_code` in `secrets.yaml` against the code on the TV (hold select on the remote).
+2. If you pressed **New code** on the TV, update the secret and reload the YAML configuration.
+3. Test from a computer: `curl -H "X-Access-Code: 123456" http://<DEVICE_IP>:9090/api/health` and `curl -H "X-Access-Code: 123456" http://<DEVICE_IP>:9090/api/status`
+
+### 429 Too Many Requests
+Too many wrong codes were sent. The reply has a `Retry-After` header with the wait in seconds. Fix the secret, then wait. Restarting the app clears the lockout.
+
+### 403 Forbidden
+Use the device's IP address in the URL. Hostnames, reverse proxies and DNS names that point at the device are refused.
+
 ### Camera list not populating
 1. Check sensor state: `sensor.stream_viewer_camera_names`
-2. Verify endpoint: `http://<DEVICE_IP>:9090/api/camera-names`
+2. Verify endpoint: `curl -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/camera-names`
 3. Confirm automation is enabled
 4. Verify sensor entity ID matches automation
 
@@ -593,17 +657,18 @@ cards:
 1. Confirm go2rtc server is running
 2. Verify IP addresses in REST commands
 3. Ensure camera stream names match exactly
-4. View logs: `sensor.stream_viewer_logs`
+4. The go2rtc address must be the one saved in Stream Viewer or a private network address, otherwise the command is refused with 400
+5. View logs: `sensor.stream_viewer_logs`
 
 ### Intent launching not working
 1. Confirm Display Launcher app is installed and running
-2. Verify Display Launcher is on port 9091
+2. Verify Display Launcher is on port 9091 and that `display_launcher_access_code` is correct
 3. Check camera names match exactly (case-sensitive)
 4. Ensure go2rtc server URL is configured in Stream Viewer web UI
 5. Test with ADB: `adb shell am start -n com.tpn.streamviewer/.MainActivity --es camera_name "CAMERA_NAME"`
 
 ### "No server configured" error with intents
-1. Open Stream Viewer web interface
+1. Open Stream Viewer web interface and sign in with the access code
 2. Configure go2rtc server URL
 3. Click "Discover Cameras" to save configuration
 4. The URL is now persisted and will work with intents
@@ -617,7 +682,7 @@ cards:
 1. Confirm Android device is on same network
 2. Check firewall rules allow port 9090 (Stream Viewer) and 9091 (Display Launcher)
 3. Verify apps are running on Android device
-4. Test endpoints with browser: `http://<DEVICE_IP>:9090` and `http://<DEVICE_IP>:9091`
+4. Open `http://<DEVICE_IP>:9090` in a browser. You should see the sign-in page.
 
 ## Display Launcher Setup
 
@@ -625,6 +690,6 @@ For intent-based launching, you need the Display Launcher companion app:
 
 1. Install Display Launcher APK on the same device
 2. Verify it's running (check `http://<DEVICE_IP>:9091`)
-3. No additional configuration needed - it automatically handles intents
+3. Note its access code for `display_launcher_access_code`
 
 Display Launcher acts as an intent router, allowing Home Assistant to launch any Android app with custom intent extras.
