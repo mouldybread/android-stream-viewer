@@ -71,6 +71,9 @@ internal class StreamHandlers(
             put("go2rtcUrl", Redact.url(state.go2rtcServerUrl))
             put("defaultStream", state.defaultStreamName ?: JSONObject.NULL)
             put("displayAttached", state.isDisplayAttached())
+            put("player", state.playerSettings.player.id)
+            put("lowPower", state.playerSettings.lowPower)
+            put("playback", PlaybackJson.toJson(state.playbackMetrics()))
         }
         return newFixedLengthResponse(Response.Status.OK, "application/json", status.toString())
     }

@@ -13,7 +13,7 @@ The examples use `curl.exe`, which is what Windows ships. In PowerShell, put JSO
 ## Requests and responses
 
 - Bodies are JSON, at most 64 KiB, and need a `Content-Length` header. Chunked bodies get 411.
-- Every JSON error is `{"success": false, "message": "..."}`. Success bodies are `{"success": true, "message": "..."}` plus the fields listed per route. The read routes (`/api/cameras`, `/api/status`, `/api/tour/status`, `/api/default`, `/api/burn-in/status`, `/api/discover`) return their data directly.
+- Every JSON error is `{"success": false, "message": "..."}`. Success bodies are `{"success": true, "message": "..."}` plus the fields listed per route. The read routes (`/api/cameras`, `/api/status`, `/api/tour/status`, `/api/default`, `/api/settings`, `/api/burn-in/status`, `/api/discover`) return their data directly.
 - Fields must have the right type. A missing field or a wrong type is a 400 that names the field.
 
 | Status | Meaning |
@@ -142,7 +142,7 @@ curl.exe -X POST -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/scan-cam
 
 ### GET /api/status
 
-Returns `playing`, `streamName`, `protocol`, `tourActive`, `go2rtcUrl` (credentials removed), `defaultStream` and `displayAttached`. `displayAttached` is false when the Stream Viewer screen is closed; nothing plays then, and `playing` is false.
+Returns `playing`, `streamName`, `protocol`, `tourActive`, `go2rtcUrl` (credentials removed), `defaultStream`, `displayAttached`, `player`, `lowPower` and `playback`. `displayAttached` is false when the Stream Viewer screen is closed; nothing plays then, and `playing` is false. `player` and `lowPower` are the saved settings (see `GET /api/settings`). `playback` is an object with `player`, `droppedFrames`, `totalFrames`, `fps`, `width`, `height`, `codec`, `transport`, `liveEdgeLagMs` and `reconnects`. A value the player cannot report is `null`, never a guess, and `playback.player` is `null` until a player on the screen has reported.
 
 Required fields: none
 
@@ -210,6 +210,26 @@ Required fields: streamName
 curl.exe -X POST -H "X-Access-Code: <CODE>" -H "Content-Type: application/json" -d '{\"streamName\": \"frontdoor\"}' http://<DEVICE_IP>:9090/api/default
 ```
 
+### GET /api/settings
+
+Returns the saved playback settings: `player` (`webview` or `media3`; default `webview`) and `lowPower` (true or false; default false).
+
+Required fields: none
+
+```powershell
+curl.exe -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/settings
+```
+
+### POST /api/settings
+
+Saves one or both playback settings. `player` is `webview` or `media3`, in any letter case; `lowPower` is true or false. A field that is left out keeps its value. 400 when neither field is sent or a value is not allowed. Returns `player` and `lowPower`. The settings are saved now; the Media3 player and low-power playback are added in later releases, so until then the WebView plays whatever is saved.
+
+Required fields: none
+
+```powershell
+curl.exe -X POST -H "X-Access-Code: <CODE>" -H "Content-Type: application/json" -d '{\"player\": \"webview\"}' http://<DEVICE_IP>:9090/api/settings
+```
+
 ### GET /api/logs
 
 Returns the server log as plain text.
@@ -256,3 +276,4 @@ adb shell am start -n com.tpn.streamviewer/.MainActivity --es camera_name "FRONT
 - `protocol` accepts only `mse`, `webrtc` and `auto`.
 - `GET /api/camera-names` replaces commas inside names with spaces.
 - The server runs in a foreground service with a notification, starts after a reboot, and stays on port 9090. A play or tour command sent while the screen is closed answers 202. `GET /api/status` has `displayAttached`.
+- `GET` and `POST /api/settings` are new (`player`, `lowPower`), and `GET /api/status` has `player`, `lowPower` and `playback`. All are additions; nothing was removed.

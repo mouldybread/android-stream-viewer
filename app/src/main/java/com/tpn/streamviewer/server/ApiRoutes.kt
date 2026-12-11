@@ -25,6 +25,8 @@ internal object ApiRoutes {
         "GET /api/tour/status",
         "GET /api/default",
         "POST /api/default",
+        "GET /api/settings",
+        "POST /api/settings",
         "GET /api/logs",
         "GET /api/burn-in/status",
         "POST /api/burn-in/toggle"
