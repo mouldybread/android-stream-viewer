@@ -13,7 +13,7 @@ internal fun extractPostData(session: IHTTPSession): String? {
     val length = session.headers["content-length"]?.trim()?.toIntOrNull() ?: return null
     if (length <= 0) return null
     if (length > MAX_BODY_BYTES) {
-        throw IllegalArgumentException("Request body too large")
+        throw BodyTooLarge()
     }
     val buffer = ByteArray(length)
     val input = session.inputStream

@@ -26,14 +26,15 @@ internal class AuthHandlers(
         return when (val result = loginService.login(peer, code)) {
             is LoginResult.Success -> {
                 log.add("Login from $peer")
-                val response = Responses.json(Response.Status.OK, JSONObject().put("success", true))
+                val response = Responses.success("Signed in")
                 response.addHeader("Set-Cookie", sessionCookie(result.token, SESSION_MAX_AGE_SECONDS))
                 response
             }
             is LoginResult.Locked -> {
                 log.add("Login refused for $peer: locked for ${result.retryAfterSeconds}s")
                 val body = JSONObject()
-                    .put("error", "Too many attempts")
+                    .put("success", false)
+                    .put("message", "Too many attempts")
                     .put("retryAfter", result.retryAfterSeconds)
                 val response = Responses.json(Responses.statusFor(429), body)
                 response.addHeader("Retry-After", result.retryAfterSeconds.toString())
@@ -50,7 +51,7 @@ internal class AuthHandlers(
         val token = parseCookie(session.headers["cookie"], RequestGuard.SESSION_COOKIE)
         access.revokeSession(token)
         log.add("Logout")
-        val response = Responses.json(Response.Status.OK, JSONObject().put("success", true))
+        val response = Responses.success("Signed out")
         response.addHeader("Set-Cookie", sessionCookie("", 0))
         return response
     }

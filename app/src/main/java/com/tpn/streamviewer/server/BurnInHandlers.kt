@@ -1,14 +1,13 @@
 package com.tpn.streamviewer.server
 
-import android.util.Log
 import androidx.core.content.edit
+import com.tpn.streamviewer.burnin.BurnInController
 import fi.iki.elonen.NanoHTTPD.IHTTPSession
 import fi.iki.elonen.NanoHTTPD.Response
 import fi.iki.elonen.NanoHTTPD.newFixedLengthResponse
-import org.json.JSONException
 import org.json.JSONObject
 
-/** Burn-in protection routes. Moved from AndroidWebServer. */
+/** Burn-in protection routes. */
 internal class BurnInHandlers(
     private val state: ServerState,
     private val log: LogBuffer
@@ -22,69 +21,31 @@ internal class BurnInHandlers(
             state.appPrefs.getBoolean("burn_in_protection", true)
         }
 
+        // interval (minutes) and duration (seconds) keep their names for Home Assistant sensors;
+        // the unit-named keys carry the same numbers, read from the controller's constants.
         val status = JSONObject().apply {
             put("enabled", enabled)
-            put("interval", 120)
-            put("duration", 60)
+            put("interval", BurnInController.INTERVAL_MINUTES)
+            put("duration", BurnInController.DURATION_SECONDS)
+            put("intervalMinutes", BurnInController.INTERVAL_MINUTES)
+            put("durationSeconds", BurnInController.DURATION_SECONDS)
         }
-
-        addLog("Burn-in protection status requested: ${if (enabled) "enabled" else "disabled"}")
         return newFixedLengthResponse(Response.Status.OK, "application/json", status.toString())
     }
 
-    fun handleToggleBurnIn(session: IHTTPSession): Response {
-        return try {
-            val postData = extractPostData(session)
-            if (postData.isNullOrBlank()) {
-                return newFixedLengthResponse(
-                    Response.Status.BAD_REQUEST,
-                    "application/json",
-                    JSONObject().put("error", "Missing request body").toString()
-                )
-            }
+    fun handleToggleBurnIn(session: IHTTPSession): Response = guarded(log, tag, "Burn-in toggle") {
+        val json = JsonBody.parseObject(extractPostData(session))
+        val enabled = JsonBody.requireBoolean(json, "enabled")
 
-            val json = try {
-                JSONObject(postData)
-            } catch (je: JSONException) {
-                return newFixedLengthResponse(
-                    Response.Status.BAD_REQUEST,
-                    "application/json",
-                    JSONObject().put("error", "Invalid JSON: ${je.message}").toString()
-                )
-            }
-
-            if (!json.has("enabled")) {
-                return newFixedLengthResponse(
-                    Response.Status.BAD_REQUEST,
-                    "application/json",
-                    JSONObject().put("error", "Missing required field 'enabled'").toString()
-                )
-            }
-
-            val enabled = json.getBoolean("enabled")
-
-            synchronized(state.appPrefs) {
-                state.appPrefs.edit { putBoolean("burn_in_protection", enabled) }
-            }
-
-            state.burnInProtectionCallback?.invoke(enabled)
-
-            addLog("Burn-in protection ${if (enabled) "enabled" else "disabled"}")
-
-            val response = JSONObject().apply {
-                put("success", true)
-                put("enabled", enabled)
-            }
-
-            newFixedLengthResponse(Response.Status.OK, "application/json", response.toString())
-        } catch (e: Exception) {
-            Log.e(tag, "Error toggling burn-in protection", e)
-            addLog("Burn-in toggle error: ${e.message}")
-            newFixedLengthResponse(
-                Response.Status.INTERNAL_ERROR,
-                "application/json",
-                JSONObject().put("error", e.message).toString()
-            )
+        synchronized(state.appPrefs) {
+            state.appPrefs.edit { putBoolean("burn_in_protection", enabled) }
         }
+        state.burnInProtectionCallback?.invoke(enabled)
+
+        addLog("Burn-in protection ${if (enabled) "enabled" else "disabled"}")
+        Responses.success(
+            "Burn-in protection ${if (enabled) "enabled" else "disabled"}",
+            "enabled" to enabled
+        )
     }
 }
