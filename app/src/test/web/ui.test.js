@@ -74,14 +74,25 @@ test('camera text and ids never become markup', () => {
     assert.equal(item.attributes['data-id'], hostile.id);
 });
 
-test('camera row has the three actions and a protocol button per protocol', () => {
+test('camera row has the five actions and a protocol button per protocol', () => {
     const cam = { id: 'cam-1', name: 'Front', streamName: 'front', enabled: true, protocol: 'webrtc' };
     const nodes = collect(SV.buildCameraItem(fakeDoc(), cam, true));
     const actions = nodes.map((n) => n.attributes['data-action']).filter(Boolean);
-    assert.deepEqual(actions.sort(), ['delete', 'protocol', 'protocol', 'test', 'toggle']);
+    assert.deepEqual(actions.sort(), ['delete', 'move-down', 'move-up', 'protocol', 'protocol', 'test', 'toggle']);
     const active = nodes.filter((n) => n.tagName === 'BUTTON' && n.className === 'active');
     assert.equal(active.length, 1);
     assert.equal(active[0].attributes['data-protocol'], 'webrtc');
+});
+
+test('every camera button says what it does, for a screen reader and a tooltip', () => {
+    const cam = { id: 'cam-1', name: 'Front', streamName: 'front', enabled: true, protocol: 'mse' };
+    const buttons = collect(SV.buildCameraItem(fakeDoc(), cam, true))
+        .filter((n) => n.tagName === 'BUTTON' && n.attributes['data-action'] !== 'protocol');
+    assert.equal(buttons.length, 5);
+    for (const b of buttons) {
+        assert.ok(b.attributes['aria-label'], b.attributes['data-action'] + ' has no aria-label');
+        assert.equal(b.attributes['aria-label'], b.attributes.title);
+    }
 });
 
 test('without WebRTC support only MSE is offered', () => {
@@ -141,6 +152,48 @@ test('cameras sort by order without changing the input', () => {
     const input = [{ id: 'b', order: 2 }, { id: 'a', order: 0 }, { id: 'c', order: 1 }];
     assert.deepEqual(SV.sortCameras(input).map((c) => c.id), ['a', 'c', 'b']);
     assert.deepEqual(input.map((c) => c.id), ['b', 'a', 'c']);
+});
+
+test('the camera key ignores the order of the array and notices every shown change', () => {
+    const a = { id: 'a', name: 'A', streamName: 'a', enabled: true, protocol: 'mse', order: 0 };
+    const b = { id: 'b', name: 'B', streamName: 'b', enabled: true, protocol: 'mse', order: 1 };
+    assert.equal(SV.cameraKey([a, b]), SV.cameraKey([b, a]));
+    assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a, Object.assign({}, b, { enabled: false })]));
+    assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a, Object.assign({}, b, { name: 'B2' })]));
+    assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a, Object.assign({}, b, { protocol: 'webrtc' })]));
+    assert.notEqual(SV.cameraKey([a, b]), SV.cameraKey([a]));
+    assert.equal(SV.cameraKey(null), SV.cameraKey([]));
+});
+
+test('moving a camera renumbers the order and leaves the input alone', () => {
+    const list = [{ id: 'a', order: 0 }, { id: 'b', order: 1 }, { id: 'c', order: 2 }];
+    const moved = SV.moveCamera(list, 'c', -1);
+    assert.deepEqual(moved.map((c) => c.id + c.order), ['a0', 'c1', 'b2']);
+    assert.deepEqual(list.map((c) => c.id + c.order), ['a0', 'b1', 'c2']);
+    assert.equal(SV.moveCamera(list, 'a', -1), null);
+    assert.equal(SV.moveCamera(list, 'c', 1), null);
+    assert.equal(SV.moveCamera(list, 'zzz', 1), null);
+});
+
+test('playback numbers are shown as a dash when the player does not know them', () => {
+    const rows = SV.formatPlayback({ player: 'webview', transport: 'mse', codec: null, width: 1920, height: 1080,
+        fps: 14.96, droppedFrames: 3, totalFrames: 900, liveEdgeLagMs: null, reconnects: 2 });
+    const byLabel = Object.fromEntries(rows.map((r) => [r.label, r.value]));
+    assert.equal(byLabel.Player, 'webview');
+    assert.equal(byLabel.Codec, '\u2014');
+    assert.equal(byLabel.Size, '1920\u00D71080');
+    assert.equal(byLabel['Frame rate'], '15 fps');
+    assert.equal(byLabel['Dropped frames'], '3 of 900');
+    assert.equal(byLabel['Live-edge lag'], '\u2014');
+    assert.equal(byLabel.Reconnects, '2');
+    for (const empty of [null, undefined, {}, 'x']) {
+        assert.ok(SV.formatPlayback(empty).every((r) => typeof r.value === 'string'));
+    }
+    assert.equal(SV.formatPlayback({ droppedFrames: 4 }).find((r) => r.label === 'Dropped frames').value, '4');
+});
+
+test('the time in the status bar has two digits everywhere', () => {
+    assert.equal(SV.formatTime(new Date(2026, 11, 12, 1, 5, 9)), '01:05:09');
 });
 
 // --- Login page ------------------------------------------------------------
@@ -264,9 +317,22 @@ test('every data-action in the page or the builders is handled', () => {
     }
 });
 
+test('the scripts a page loads come in the order they need', () => {
+    const order = [...read('index.html').matchAll(/<script\s+src="([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(order, ['theme.js', 'util.js', 'sync.js', 'actions.js', 'app.js']);
+});
+
 test('the sign-in page only loads files that need no session', () => {
     const login = read('login.html');
     assert.match(login, /href="style\.css"/);
+    assert.match(login, /src="theme\.js"/);
     assert.match(login, /src="login\.js"/);
-    assert.ok(!/util\.js|app\.js/.test(login), 'login.html must not load files that need a session');
+    assert.ok(!/util\.js|sync\.js|actions\.js|app\.js/.test(login), 'login.html must not load files that need a session');
+});
+
+test('the status bar is the only place messages go', () => {
+    const html = read('index.html');
+    assert.equal((html.match(/id="status-message"/g) || []).length, 1);
+    assert.ok(!/id="status"/.test(html), 'the old bottom status line is gone');
+    assert.ok(!/byId\('status'\)/.test(read('app.js')));
 });
