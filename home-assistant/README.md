@@ -28,6 +28,10 @@ Every route, field and status code is listed in [API.md](../API.md).
 - The 6-digit access code of Stream Viewer (see [Access Code](#access-code))
 - (Optional) Display Launcher app for intent-based launching
 
+### Background service
+
+Stream Viewer runs its web server in a background service with a notification, so the API answers when the Stream Viewer screen is closed and after the device restarts. A play or tour command needs the screen: when it is closed the command is kept and the reply is `202` with `queued: true`. It runs as soon as the screen is opened. The `displayAttached` attribute of the status sensor shows whether the screen is open. After a restart Android does not let the app open its own screen, so open Stream Viewer once (or launch it with an intent).
+
 ### Access Code
 
 Every request to Stream Viewer needs its 6-digit access code in the `X-Access-Code` header. The code opens on the TV the first time the app starts. Later, hold the select button on the remote for about a second to show it again. **New code** on that screen replaces it, and then you must update the secret below.
@@ -173,7 +177,9 @@ A comma inside a camera name is shown as a space, because the list is separated 
         - tourActive
         - go2rtcUrl
         - defaultStream
+        - displayAttached
 ```
+`displayAttached` is `false` while the Stream Viewer screen is closed. Nothing plays then, and a play command is kept until the screen opens.
 #### Tour status
 ```yaml
   - resource: http://<DEVICE_IP>:9090/api/tour/status
@@ -422,10 +428,10 @@ Intent-based launching allows you to directly open the Stream Viewer app with a 
 The intent can only pick a camera that is already saved in Stream Viewer. It does not need Stream Viewer's access code. The camera name is matched against the camera name and the stream name, ignoring case. A camera named `1` or `true` works as well, even though Display Launcher sends those values as a number or a boolean.
 
 ### Advantages Over API Method
-- Works even if Stream Viewer is not running
+- Works even if the Stream Viewer screen is closed or the app was never opened since the device restarted: the launch opens the screen
 - More reliable for automation sequences
 - Brings app to foreground automatically
-- No need for app to maintain background service
+- Needs only the Display Launcher access code, not the Stream Viewer one
 
 ### Example: Camera Rotation Automation
 ```yaml
@@ -631,6 +637,7 @@ cards:
 - Persistent go2rtc server URL configuration
 - Access code on every API call, shown and replaced on the TV
 - Stop command that ends a tour and playback and returns the TV to the idle screen
+- Web server in a background service that starts after a restart; play and tour commands wait for the screen when it is closed
 
 ### Use Cases
 - Display front door camera on doorbell press
@@ -657,6 +664,14 @@ Use the device's IP address in the URL. Hostnames, reverse proxies and DNS names
 
 ### 400, 404 or 405
 The reply body is `{"success": false, "message": "..."}` and the message names the problem: a missing or wrong-typed field, a go2rtc address that is refused, an unknown camera id (404), or a path used with the wrong method (405, with an `Allow` header). Home Assistant logs a failed REST command with this status; `curl.exe -i` shows the body. See [API.md](../API.md).
+
+### A play or tour command answers 202 and nothing shows
+The Stream Viewer screen is closed, so the command was kept (`queued: true`). It runs when the screen opens. Open Stream Viewer on the device, or launch it with an intent. After a restart Android does not let the app open its own screen. The `displayAttached` attribute of `sensor.stream_viewer_status` tells you whether the screen is open.
+
+### The API does not answer after a restart
+1. Pull down the notifications on the device: Stream Viewer shows its address there while the server runs. On Android 13 and later the app asks once to show notifications; the server runs without them.
+2. If the notification says port 9090 is not available, another app uses it. Stream Viewer keeps trying and never moves to another port.
+3. Open Stream Viewer once on the device.
 
 ### Camera list not populating
 1. Check sensor state: `sensor.stream_viewer_camera_names`
