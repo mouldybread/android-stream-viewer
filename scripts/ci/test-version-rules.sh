@@ -3,8 +3,10 @@
 #
 #   versionCode = major*1000000 + minor*10000 + patch*100 + build
 #
-# Explicit names (-PCI_VERSION_NAME) have build 0. The git-derived cases create throwaway local
-# tags and need full history, so they are skipped on a shallow clone.
+# A name given with -PCI_VERSION_NAME has build 0. Without it the name and the build number come
+# from `git describe`. Those cases create throwaway local tags and need full history, so they are
+# skipped on a shallow clone. The expected build number is counted with git, because a pull
+# request is checked out as a merge commit and has more than one commit after its parent.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -61,7 +63,7 @@ check_rejected() {
     fi
 }
 
-# Explicit names
+# Explicit names: build 0, even when the name is the nearest tag's own version
 check_ok 1.1.6 1010600 -PCI_VERSION_NAME=1.1.6
 check_ok 2.0.0 2000000 -PCI_VERSION_NAME=2.0.0
 check_ok 1.2 1020000 -PCI_VERSION_NAME=1.2
@@ -78,12 +80,14 @@ check_rejected -PCI_VERSION_NAME=2001.0.0
 # Names taken from git
 if [ "$(git rev-parse --is-shallow-repository)" = "false" ] && git rev-parse --verify -q HEAD~1 >/dev/null; then
     git tag v77.0.1 HEAD~1 && tmp_tags+=(v77.0.1)
-    check_ok 77.0.1 77000101
+    since=$(git rev-list --count v77.0.1..HEAD)
+    [ "$since" -gt 99 ] && since=99
+    check_ok 77.0.1 $((77000100 + since))
+    check_ok 77.0.1 77000100 -PCI_VERSION_NAME=77.0.1
 
     git tag -d v77.0.1 >/dev/null
     git tag v77.0.2 HEAD && tmp_tags+=(v77.0.2)
     check_ok 77.0.2 77000200
-    check_ok 77.0.2 77000200 -PCI_VERSION_NAME=77.0.2
     check_ok 77.0.3 77000300 -PCI_VERSION_NAME=77.0.3
 else
     echo "skip: the git-derived cases need a full clone with at least two commits"

@@ -9,14 +9,15 @@ plugins {
 //
 // The version comes only from the release tag (vMAJOR.MINOR[.PATCH], no suffix). The release
 // workflow passes it as -PCI_VERSION_NAME; a build without it uses the nearest v* tag in the git
-// history, or 0.0.0 when there is none.
+// history, or 0.0.0 when there is none (a shallow clone has no tags).
 //
 //   versionCode = major * 1000000 + minor * 10000 + patch * 100 + build
 //
 // minor and patch are at most 99. build is the number of commits since the tag (from
-// `git describe --long`), at most 99, and 0 for a tag build, so an untagged build installs over
-// the release it came from. The codes are far above the old scheme (1.1.6 was 10106, now
-// 1010600), so existing installs update.
+// `git describe --long`), at most 99, so an untagged build installs over the release it came
+// from. A build given a name with -P has build 0: it is a tag build or a dry run of one. The
+// code is never below 1, because Android refuses 0 (a clone without tags). The codes are far
+// above the old scheme (1.1.6 was 10106, now 1010600), so existing installs update.
 val versionPattern = Regex("""^(\d+)\.(\d+)(?:\.(\d+))?$""")
 
 fun gitOutput(vararg args: String): String? = try {
@@ -47,9 +48,11 @@ if (versionMajor > 2000) {
     throw GradleException("Version '$appVersionName': major must be at most 2000")
 }
 
-// A name given with -P that is not the tag's own version (a test, a dry run) has no build number.
-val versionBuild: Int = if (requestedVersion != null && requestedVersion != tagVersion) 0 else minOf(commitsSinceTag, 99)
-val appVersionCode: Int = versionMajor * 1_000_000 + versionMinor * 10_000 + versionPatch * 100 + versionBuild
+val versionBuild: Int = if (requestedVersion != null) 0 else minOf(commitsSinceTag, 99)
+val appVersionCode: Int = maxOf(
+    versionMajor * 1_000_000 + versionMinor * 10_000 + versionPatch * 100 + versionBuild,
+    1
+)
 
 tasks.register("printVersion") {
     val name = appVersionName
