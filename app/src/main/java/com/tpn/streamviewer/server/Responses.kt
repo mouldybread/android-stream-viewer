@@ -50,6 +50,15 @@ internal object Responses {
         return json(Response.Status.OK, body)
     }
 
+    /** A 202: the command was accepted but is waiting, here for the screen to open. */
+    fun queued(message: String, vararg fields: Pair<String, Any?>): Response {
+        val body = JSONObject().put("success", true).put("queued", true).put("message", message)
+        for ((key, value) in fields) {
+            body.put(key, value ?: JSONObject.NULL)
+        }
+        return json(Response.Status.ACCEPTED, body)
+    }
+
     fun methodNotAllowed(allow: String): Response {
         val response = error(Response.Status.METHOD_NOT_ALLOWED, "Method not allowed")
         response.addHeader("Allow", allow)
