@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.tpn.streamviewer.data.CameraRepository
 import com.tpn.streamviewer.net.DeviceAddresses
+import com.tpn.streamviewer.player.PlaybackMetrics
 import com.tpn.streamviewer.security.AccessControl
 import com.tpn.streamviewer.security.GuardResult
 import com.tpn.streamviewer.security.LoginService
@@ -23,6 +24,7 @@ import com.tpn.streamviewer.server.DiscoveryHandlers
 import com.tpn.streamviewer.server.LogBuffer
 import com.tpn.streamviewer.server.Responses
 import com.tpn.streamviewer.server.ServerState
+import com.tpn.streamviewer.server.SettingsHandlers
 import com.tpn.streamviewer.server.StreamHandlers
 import com.tpn.streamviewer.server.StreamPage
 import com.tpn.streamviewer.server.TourHandlers
@@ -64,6 +66,7 @@ class AndroidWebServer(
     private val tourHandlers = TourHandlers(state, logs, cameras, onTourStart, onTourStop)
     private val discoveryHandlers = DiscoveryHandlers(state, logs, urlPolicy, cameras)
     private val burnInHandlers = BurnInHandlers(state, logs)
+    private val settingsHandlers = SettingsHandlers(state, logs)
     private val assetServer = AssetServer(context, logs)
     private val streamPage = StreamPage(context, logs)
 
@@ -103,6 +106,11 @@ class AndroidWebServer(
         if (!serverUrl.isNullOrBlank()) {
             state.go2rtcServerUrl = serverUrl
         }
+    }
+
+    /** The screen's player reports through this; the `playback` object of GET /api/status reads it. */
+    fun setPlaybackMetricsProvider(provider: (() -> PlaybackMetrics)?) {
+        state.playbackMetricsProvider = provider
     }
 
     fun addLog(message: String) {
@@ -178,6 +186,9 @@ class AndroidWebServer(
 
             "GET /api/default" -> streamHandlers.handleGetDefault()
             "POST /api/default" -> streamHandlers.handleSetDefault(session)
+
+            "GET /api/settings" -> settingsHandlers.handleGetSettings()
+            "POST /api/settings" -> settingsHandlers.handleSetSettings(session)
 
             "GET /api/logs" -> handleGetLogs()
             "GET /api/burn-in/status" -> burnInHandlers.handleGetBurnInStatus()

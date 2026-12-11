@@ -2,6 +2,8 @@ package com.tpn.streamviewer.server
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.tpn.streamviewer.player.PlaybackMetrics
+import com.tpn.streamviewer.player.PlayerSettings
 
 /** Mutable state that AndroidWebServer kept in private fields, shared by the handler classes. */
 internal class ServerState(context: Context) {
@@ -9,6 +11,9 @@ internal class ServerState(context: Context) {
         context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
     val streamPrefs: SharedPreferences =
         context.getSharedPreferences("stream_settings", Context.MODE_PRIVATE)
+
+    /** The saved player and low-power settings (kept in the stream settings file). */
+    val playerSettings: PlayerSettings = PlayerSettings(streamPrefs)
 
     @Volatile
     var go2rtcServerUrl: String = ""
@@ -31,7 +36,13 @@ internal class ServerState(context: Context) {
     @Volatile
     var displayAttachedProvider: (() -> Boolean)? = null
 
+    /** What the player on the screen reports. Null while no screen has set it. */
+    @Volatile
+    var playbackMetricsProvider: (() -> PlaybackMetrics)? = null
+
     fun isTourActive(): Boolean = tourActiveProvider?.invoke() ?: false
 
     fun isDisplayAttached(): Boolean = displayAttachedProvider?.invoke() ?: false
+
+    fun playbackMetrics(): PlaybackMetrics = playbackMetricsProvider?.invoke() ?: PlaybackMetrics.NONE
 }
