@@ -91,6 +91,10 @@ See the Home Assistant integration guide for automation examples.
 
 See `home-assistant/README.md` for complete setup instructions including intent-based automation examples.
 
+## Requirements
+
+Android 10 (API 29) or later. **v1.1.6 is the last release for Android 7 to 9**; those devices stay on that version. See [docs/design/min-sdk-29.md](docs/design/min-sdk-29.md).
+
 ## Installation
 
 1. Download the APK from Releases
@@ -110,6 +114,8 @@ Some devices may struggle with WebRTC. In which case use a lower bitrate/framera
 ```bash
 ./gradlew assembleRelease
 ```
+
+Without the signing variables (`KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` and a keystore file) the release build is unsigned. The version comes from the git tag; `./gradlew printVersion` shows it.
 
 ## Credits
 
