@@ -68,6 +68,64 @@
         return webrtcSupported ? ['mse', 'webrtc'] : ['mse'];
     }
 
+    // The same cameras in the same order and state give the same key, so an unchanged list is
+    // recognised and the page is not redrawn.
+    function cameraKey(list) {
+        return JSON.stringify(sortCameras(Array.isArray(list) ? list : []).map(function (c) {
+            return [c.id, c.name, c.streamName, !!c.enabled, c.protocol, c.order];
+        }));
+    }
+
+    // Moves one camera one place up (-1) or down (1) and renumbers the order. Returns a new list,
+    // or null when the camera is missing or already at that end.
+    function moveCamera(list, id, direction) {
+        var sorted = sortCameras(list);
+        var index = sorted.findIndex(function (c) { return c.id === id; });
+        var target = index + direction;
+        if (index < 0 || target < 0 || target >= sorted.length) return null;
+        var moved = sorted.splice(index, 1)[0];
+        sorted.splice(target, 0, moved);
+        return sorted.map(function (c, i) {
+            var copy = {};
+            Object.keys(c).forEach(function (key) { copy[key] = c[key]; });
+            copy.order = i;
+            return copy;
+        });
+    }
+
+    function orDash(value, suffix) {
+        if (value === null || value === undefined) return '\u2014';
+        return String(value) + (suffix || '');
+    }
+
+    // Turns the `playback` object of GET /api/status into label and value pairs. A value that is
+    // not known is shown as a dash, never as a guess.
+    function formatPlayback(playback) {
+        var p = playback && typeof playback === 'object' ? playback : {};
+        var size = p.width && p.height ? p.width + '\u00D7' + p.height : null;
+        var dropped = p.droppedFrames === null || p.droppedFrames === undefined ? null
+            : (p.totalFrames === null || p.totalFrames === undefined ? String(p.droppedFrames)
+                : p.droppedFrames + ' of ' + p.totalFrames);
+        return [
+            { label: 'Player', value: orDash(p.player) },
+            { label: 'Transport', value: orDash(p.transport) },
+            { label: 'Codec', value: orDash(p.codec) },
+            { label: 'Size', value: orDash(size) },
+            { label: 'Frame rate', value: orDash(typeof p.fps === 'number' ? Math.round(p.fps * 10) / 10 : null, ' fps') },
+            { label: 'Dropped frames', value: orDash(dropped) },
+            { label: 'Live-edge lag', value: orDash(p.liveEdgeLagMs, ' ms') },
+            { label: 'Reconnects', value: orDash(p.reconnects) }
+        ];
+    }
+
+    function pad(n) {
+        return n < 10 ? '0' + n : String(n);
+    }
+
+    function formatTime(date) {
+        return pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
+    }
+
     function make(doc, tag, className, text) {
         var node = doc.createElement(tag);
         if (className) node.className = className;
@@ -75,10 +133,14 @@
         return node;
     }
 
-    function actionButton(doc, className, label, action, id) {
+    function actionButton(doc, className, label, action, id, description) {
         var button = make(doc, 'button', className, label);
         button.setAttribute('data-action', action);
         if (id !== undefined) button.setAttribute('data-id', id);
+        if (description) {
+            button.setAttribute('aria-label', description);
+            button.setAttribute('title', description);
+        }
         return button;
     }
 
@@ -113,9 +175,13 @@
         controls.appendChild(selector);
 
         var actions = make(doc, 'div', 'camera-actions');
-        actions.appendChild(actionButton(doc, 'success', '\u25B6\uFE0F', 'test', String(cam.id)));
-        actions.appendChild(actionButton(doc, 'secondary', cam.enabled ? '\u23F8\uFE0F' : '\u25B6\uFE0F', 'toggle', String(cam.id)));
-        actions.appendChild(actionButton(doc, 'danger', '\uD83D\uDDD1\uFE0F', 'delete', String(cam.id)));
+        var id = String(cam.id);
+        actions.appendChild(actionButton(doc, 'secondary', '\u25B2', 'move-up', id, 'Move up'));
+        actions.appendChild(actionButton(doc, 'secondary', '\u25BC', 'move-down', id, 'Move down'));
+        actions.appendChild(actionButton(doc, 'success', '\u25B6\uFE0F', 'test', id, 'Show this camera on the TV'));
+        actions.appendChild(actionButton(doc, 'secondary', cam.enabled ? '\u23F8\uFE0F' : '\u25B6\uFE0F', 'toggle', id,
+            cam.enabled ? 'Disable this camera' : 'Enable this camera'));
+        actions.appendChild(actionButton(doc, 'danger', '\uD83D\uDDD1\uFE0F', 'delete', id, 'Delete this camera'));
         controls.appendChild(actions);
         item.appendChild(controls);
         return item;
@@ -128,6 +194,10 @@
         parseErrorMessage: parseErrorMessage,
         sortCameras: sortCameras,
         protocolsFor: protocolsFor,
+        cameraKey: cameraKey,
+        moveCamera: moveCamera,
+        formatPlayback: formatPlayback,
+        formatTime: formatTime,
         buildEmptyState: buildEmptyState,
         buildCameraItem: buildCameraItem
     };
