@@ -1,17 +1,15 @@
 package com.tpn.streamviewer.server
 
-import android.util.Log
 import com.tpn.streamviewer.CameraConfig
 import com.tpn.streamviewer.security.CameraInput
 import fi.iki.elonen.NanoHTTPD.IHTTPSession
 import fi.iki.elonen.NanoHTTPD.Response
 import fi.iki.elonen.NanoHTTPD.newFixedLengthResponse
 import org.json.JSONArray
-import org.json.JSONException
 import org.json.JSONObject
 import java.util.UUID
 
-/** Camera list routes. Moved from AndroidWebServer. */
+/** Camera list routes. */
 internal class CameraHandlers(
     private val log: LogBuffer,
     private val getCameras: () -> List<CameraConfig>,
@@ -21,11 +19,9 @@ internal class CameraHandlers(
 
     private fun addLog(message: String) = log.add(message)
 
-    fun handleGetCameras(): Response {
-        val cameras = getCameras()
+    fun handleGetCameras(): Response = guarded(log, tag, "Camera list") {
         val jsonArray = JSONArray()
-
-        cameras.forEach { cam ->
+        getCameras().forEach { cam ->
             jsonArray.put(JSONObject().apply {
                 put("id", cam.id)
                 put("name", cam.name)
@@ -35,114 +31,64 @@ internal class CameraHandlers(
                 put("order", cam.order)
             })
         }
-
-        addLog("Cameras list requested: ${cameras.size} cameras")
-        return newFixedLengthResponse(Response.Status.OK, "application/json", jsonArray.toString())
+        newFixedLengthResponse(Response.Status.OK, "application/json", jsonArray.toString())
     }
 
-    fun handleGetCameraNames(): Response {
-        return try {
-            val cameras = getCameras()
-            val names = cameras.joinToString(",") { it.name }
-            addLog("Camera names requested: ${cameras.size} cameras")
-            newFixedLengthResponse(Response.Status.OK, "text/plain", names)
-        } catch (e: Exception) {
-            Log.e(tag, "Error getting camera names", e)
-            addLog("Camera names error: ${e.message}")
-            newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain", "Internal error")
-        }
+    fun handleGetCameraNames(): Response = guarded(log, tag, "Camera names") {
+        val names = CameraNames.join(getCameras().map { it.name })
+        newFixedLengthResponse(Response.Status.OK, "text/plain", names)
     }
 
-    fun handleSaveCameras(session: IHTTPSession): Response {
-        return try {
-            val postData = extractPostData(session)
-            if (postData.isNullOrBlank()) {
-                return Responses.error(Response.Status.BAD_REQUEST, "Missing request body")
-            }
+    fun handleSaveCameras(session: IHTTPSession): Response = guarded(log, tag, "Save cameras") {
+        val array = JsonBody.parseArray(extractPostData(session))
+        if (array.length() > MAX_CAMERAS) throw BadRequest("Too many cameras")
 
-            val jsonArray = try {
-                JSONArray(postData)
-            } catch (je: JSONException) {
-                return Responses.error(Response.Status.BAD_REQUEST, "Invalid JSON array")
-            }
-
-            if (jsonArray.length() > MAX_CAMERAS) {
-                return Responses.error(Response.Status.BAD_REQUEST, "Too many cameras")
-            }
-
-            val cameras = mutableListOf<CameraConfig>()
-            for (i in 0 until jsonArray.length()) {
-                val obj = jsonArray.optJSONObject(i)
-                    ?: return Responses.error(Response.Status.BAD_REQUEST, "Camera $i is not an object")
-                val id = if (obj.has("id")) obj.optString("id", "") else UUID.randomUUID().toString()
-                val name = obj.optString("name", "")
-                val streamName = obj.optString("streamName", "")
-                val protocol = obj.optString("protocol", "mse")
-
-                val problem = CameraInput.validate(id, name, streamName)
-                if (problem != null) {
-                    return Responses.error(Response.Status.BAD_REQUEST, "Camera $i: $problem")
-                }
-                if (!CameraInput.isValidProtocol(protocol)) {
-                    return Responses.error(Response.Status.BAD_REQUEST, "Camera $i: Invalid protocol")
-                }
-
-                cameras.add(
-                    CameraConfig(
-                        id = id,
-                        name = name,
-                        streamName = streamName,
-                        enabled = obj.optBoolean("enabled", true),
-                        protocol = protocol,
-                        order = obj.optInt("order", i)
-                    )
-                )
-            }
-
-            saveCameras(cameras)
-            addLog("Saved ${cameras.size} cameras")
-
-            Responses.json(Response.Status.OK, JSONObject().put("success", true))
-        } catch (e: Exception) {
-            Log.e(tag, "Error saving cameras", e)
-            addLog("Save error: ${e.message}")
-            Responses.error(Response.Status.INTERNAL_ERROR, "Internal error")
-        }
+        val cameras = (0 until array.length()).map { i -> parseCamera(array, i) }
+        saveCameras(cameras)
+        addLog("Saved ${cameras.size} cameras")
+        Responses.success("Saved ${cameras.size} cameras", "count" to cameras.size)
     }
 
-    fun handleToggleCamera(uri: String): Response {
-        return try {
-            val parts = uri.split("/")
-            if (parts.size < 4) {
-                return Responses.error(Response.Status.BAD_REQUEST, "Malformed camera toggle URI")
-            }
-            val cameraId = parts[3]
+    fun handleToggleCamera(cameraId: String): Response = guarded(log, tag, "Toggle camera") {
+        if (!CameraInput.isValidId(cameraId)) throw BadRequest("Invalid camera id")
 
-            val cameras = getCameras().toMutableList()
-            val camera = cameras.find { it.id == cameraId }
+        val cameras = getCameras().toMutableList()
+        val camera = cameras.find { it.id == cameraId } ?: throw NotFound("Camera not found")
 
-            if (camera == null) {
-                addLog("Toggle failed: camera not found")
-                return Responses.error(Response.Status.NOT_FOUND, "Camera not found")
-            }
+        camera.enabled = !camera.enabled
+        saveCameras(cameras)
+        addLog("Toggled camera ${camera.name}: ${if (camera.enabled) "enabled" else "disabled"}")
 
-            camera.enabled = !camera.enabled
-            saveCameras(cameras)
+        Responses.success(
+            "Camera ${if (camera.enabled) "enabled" else "disabled"}",
+            "cameraId" to cameraId,
+            "cameraName" to camera.name,
+            "enabled" to camera.enabled
+        )
+    }
 
-            addLog("Toggled camera ${camera.name}: ${if (camera.enabled) "enabled" else "disabled"}")
+    private fun parseCamera(array: JSONArray, index: Int): CameraConfig {
+        val obj = array.optJSONObject(index) ?: throw BadRequest("Camera $index is not an object")
+        try {
+            val id = JsonBody.optString(obj, "id", UUID.randomUUID().toString())
+            val name = JsonBody.requireString(obj, "name")
+            val streamName = JsonBody.requireString(obj, "streamName")
+            val protocol = JsonBody.optString(obj, "protocol", "mse")
 
-            val response = JSONObject().apply {
-                put("success", true)
-                put("cameraId", cameraId)
-                put("cameraName", camera.name)
-                put("enabled", camera.enabled)
-            }
+            val problem = CameraInput.validate(id, name, streamName)
+            if (problem != null) throw BadRequest(problem)
+            if (!CameraInput.isValidProtocol(protocol)) throw BadRequest("Invalid protocol")
 
-            Responses.json(Response.Status.OK, response)
-        } catch (e: Exception) {
-            Log.e(tag, "Error toggling camera", e)
-            addLog("Toggle error: ${e.message}")
-            Responses.error(Response.Status.INTERNAL_ERROR, "Internal error")
+            return CameraConfig(
+                id = id,
+                name = name,
+                streamName = streamName,
+                enabled = JsonBody.optBoolean(obj, "enabled", true),
+                protocol = protocol,
+                order = JsonBody.optInt(obj, "order", index, -1_000_000, 1_000_000)
+            )
+        } catch (e: BadRequest) {
+            throw BadRequest("Camera $index: ${e.message}")
         }
     }
 

@@ -26,8 +26,8 @@ class BurnInController(
 
     private var burnInProtectionEnabled = true
     private val burnInHandler = Handler(Looper.getMainLooper())
-    private val burnInInterval = 2 * 60 * 60 * 1000L // 2 hours
-    private val burnInDuration = 60 * 1000L // 1 minute
+    private val burnInInterval = INTERVAL_MINUTES * 60 * 1000L
+    private val burnInDuration = DURATION_SECONDS * 1000L
     var burnInBlankActive = false
         private set
 
@@ -103,5 +103,13 @@ class BurnInController(
     /** The burnInHandler line of MainActivity.onDestroy. */
     fun release() {
         burnInHandler.removeCallbacksAndMessages(null)
+    }
+
+    companion object {
+        /** Blank every 2 hours. GET /api/burn-in/status reports these numbers. */
+        const val INTERVAL_MINUTES = 120
+
+        /** Each blank lasts 1 minute. */
+        const val DURATION_SECONDS = 60
     }
 }

@@ -10,14 +10,15 @@ import com.tpn.streamviewer.burnin.BurnInController
 import com.tpn.streamviewer.data.CameraStore
 import com.tpn.streamviewer.net.LocalAddress
 import com.tpn.streamviewer.player.PlaceholderScreen
+import com.tpn.streamviewer.player.PlaybackStopper
 import com.tpn.streamviewer.player.PlayerController
 import com.tpn.streamviewer.player.PlayerState
 import com.tpn.streamviewer.tour.TourController
 import java.io.IOException
 
 /**
- * Creates and owns the web server for the Activity. Moved from MainActivity.startWebServer
- * and tryAlternativePort (the port fallback is unchanged and is removed in P3).
+ * Creates and owns the web server for the Activity. The port fallback is unchanged and is
+ * removed in P3.
  */
 class WebServerHost(
     private val activity: Activity,
@@ -27,7 +28,8 @@ class WebServerHost(
     private val burnIn: BurnInController,
     private val placeholder: PlaceholderScreen,
     private val state: PlayerState,
-    private val ipTextView: TextView
+    private val ipTextView: TextView,
+    private val stopper: PlaybackStopper
 ) {
     private val tag = "StreamViewer"
 
@@ -36,51 +38,64 @@ class WebServerHost(
     var currentPort = 9090
         private set
 
+    private fun createServer(port: Int): AndroidWebServer {
+        val server = AndroidWebServer(
+            port,
+            activity.applicationContext,
+            onStreamConfig = { go2rtcUrl, streamName, protocol ->
+                activity.runOnUiThread {
+                    try {
+                        player.playStream(go2rtcUrl, streamName, protocol)
+                    } catch (e: Exception) {
+                        Log.e(tag, "Error in callback", e)
+                    }
+                }
+            },
+            onTourStart = { cameras, duration ->
+                activity.runOnUiThread {
+                    try {
+                        tour.startTour(cameras, duration)
+                    } catch (e: Exception) {
+                        Log.e(tag, "Error starting tour", e)
+                    }
+                }
+            },
+            onTourStop = {
+                activity.runOnUiThread {
+                    try {
+                        tour.stopTour()
+                    } catch (e: Exception) {
+                        Log.e(tag, "Error stopping tour", e)
+                    }
+                }
+            },
+            onStop = {
+                activity.runOnUiThread {
+                    try {
+                        stopper.stop()
+                    } catch (e: Exception) {
+                        Log.e(tag, "Error stopping playback", e)
+                    }
+                }
+            },
+            getCameras = { cameraStore.loadCameras() },
+            saveCameras = { cameras -> cameraStore.saveCameras(cameras) }
+        )
+
+        server.setBurnInProtectionCallback { enabled ->
+            activity.runOnUiThread {
+                burnIn.setBurnInProtection(enabled)
+            }
+        }
+        return server
+    }
+
     @SuppressLint("SetTextI18n")
     fun startWebServer() {
         try {
             Log.d(tag, "Attempting to start server on port $currentPort")
 
-            webServer = AndroidWebServer(
-                currentPort,
-                activity.applicationContext,
-                onStreamConfig = { go2rtcUrl, streamName, protocol ->
-                    activity.runOnUiThread {
-                        try {
-                            player.playStream(go2rtcUrl, streamName, protocol)
-                        } catch (e: Exception) {
-                            Log.e(tag, "Error in callback", e)
-                        }
-                    }
-                },
-                onTourStart = { cameras, duration ->
-                    activity.runOnUiThread {
-                        try {
-                            tour.startTour(cameras, duration)
-                        } catch (e: Exception) {
-                            Log.e(tag, "Error starting tour", e)
-                        }
-                    }
-                },
-                onTourStop = {
-                    activity.runOnUiThread {
-                        try {
-                            tour.stopTour()
-                        } catch (e: Exception) {
-                            Log.e(tag, "Error stopping tour", e)
-                        }
-                    }
-                },
-                getCameras = { cameraStore.loadCameras() },
-                saveCameras = { cameras -> cameraStore.saveCameras(cameras) }
-            )
-
-            webServer?.setBurnInProtectionCallback { enabled ->
-                activity.runOnUiThread {
-                    burnIn.setBurnInProtection(enabled)
-                }
-            }
-
+            webServer = createServer(currentPort)
             webServer?.start(fi.iki.elonen.NanoHTTPD.SOCKET_READ_TIMEOUT, false)
             val ipAddress = LocalAddress.get(activity)
             Log.d(tag, "Server started on $ipAddress:$currentPort")
@@ -117,46 +132,7 @@ class WebServerHost(
                     webServer?.stop()
                     Thread.sleep(100)
 
-                    val newServer = AndroidWebServer(
-                        port,
-                        activity.applicationContext,
-                        onStreamConfig = { go2rtcUrl, streamName, protocol ->
-                            activity.runOnUiThread {
-                                try {
-                                    player.playStream(go2rtcUrl, streamName, protocol)
-                                } catch (e: Exception) {
-                                    Log.e(tag, "Error in callback", e)
-                                }
-                            }
-                        },
-                        onTourStart = { cameras, duration ->
-                            activity.runOnUiThread {
-                                try {
-                                    tour.startTour(cameras, duration)
-                                } catch (e: Exception) {
-                                    Log.e(tag, "Error starting tour", e)
-                                }
-                            }
-                        },
-                        onTourStop = {
-                            activity.runOnUiThread {
-                                try {
-                                    tour.stopTour()
-                                } catch (e: Exception) {
-                                    Log.e(tag, "Error stopping tour", e)
-                                }
-                            }
-                        },
-                        getCameras = { cameraStore.loadCameras() },
-                        saveCameras = { cameras -> cameraStore.saveCameras(cameras) }
-                    )
-
-                    newServer.setBurnInProtectionCallback { enabled ->
-                        activity.runOnUiThread {
-                            burnIn.setBurnInProtection(enabled)
-                        }
-                    }
-
+                    val newServer = createServer(port)
                     newServer.start(fi.iki.elonen.NanoHTTPD.SOCKET_READ_TIMEOUT, false)
                     webServer = newServer
                     currentPort = port

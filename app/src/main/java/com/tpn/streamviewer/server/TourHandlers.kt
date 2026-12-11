@@ -1,14 +1,12 @@
 package com.tpn.streamviewer.server
 
-import android.util.Log
 import com.tpn.streamviewer.CameraConfig
 import fi.iki.elonen.NanoHTTPD.IHTTPSession
 import fi.iki.elonen.NanoHTTPD.Response
 import fi.iki.elonen.NanoHTTPD.newFixedLengthResponse
-import org.json.JSONException
 import org.json.JSONObject
 
-/** Tour start, stop and status routes. Moved from AndroidWebServer. */
+/** Tour start, stop and status routes. */
 internal class TourHandlers(
     private val state: ServerState,
     private val log: LogBuffer,
@@ -20,55 +18,31 @@ internal class TourHandlers(
 
     private fun addLog(message: String) = log.add(message)
 
-    fun handleTourStart(session: IHTTPSession): Response {
-        return try {
-            val postData = extractPostData(session)
-            if (postData.isNullOrBlank()) {
-                return Responses.error(Response.Status.BAD_REQUEST, "Missing request body")
-            }
-
-            val json = try {
-                JSONObject(postData)
-            } catch (je: JSONException) {
-                return Responses.error(Response.Status.BAD_REQUEST, "Invalid JSON")
-            }
-
-            val duration = json.optInt("duration", 10).coerceIn(MIN_DURATION_SECONDS, MAX_DURATION_SECONDS)
-            val cameras = getCameras().filter { it.enabled }
-
-            if (cameras.isEmpty()) {
-                addLog("Tour start failed: No enabled cameras")
-                return Responses.error(Response.Status.BAD_REQUEST, "No enabled cameras")
-            }
-
-            state.tourRunning = true
-            addLog("Tour started: ${cameras.size} cameras, ${duration}s each")
-            onTourStart(cameras, duration)
-
-            Responses.json(
-                Response.Status.OK,
-                JSONObject().put("success", true).put("cameraCount", cameras.size)
-            )
-        } catch (e: Exception) {
-            Log.e(tag, "Error starting tour", e)
-            addLog("Tour start error: ${e.message}")
-            Responses.error(Response.Status.INTERNAL_ERROR, "Internal error")
+    fun handleTourStart(session: IHTTPSession): Response = guarded(log, tag, "Tour start") {
+        val text = extractPostData(session)
+        val json = if (text.isNullOrBlank()) JSONObject() else JsonBody.parseObject(text)
+        val duration = JsonBody.optInt(
+            json, "duration", DEFAULT_DURATION_SECONDS, MIN_DURATION_SECONDS, MAX_DURATION_SECONDS
+        )
+        val cameras = getCameras().filter { it.enabled }
+        if (cameras.isEmpty()) {
+            addLog("Tour start failed: No enabled cameras")
+            throw BadRequest("No enabled cameras")
         }
+
+        state.tourRunning = true
+        addLog("Tour started: ${cameras.size} cameras, ${duration}s each")
+        onTourStart(cameras, duration)
+
+        Responses.success("Tour started", "cameraCount" to cameras.size, "duration" to duration)
     }
 
-    fun handleTourStop(): Response {
-        return try {
-            state.tourRunning = false
-            state.currentStreamName = null
-            state.currentProtocol = null
-            addLog("Tour stopped")
-            onTourStop()
-            Responses.json(Response.Status.OK, JSONObject().put("success", true))
-        } catch (e: Exception) {
-            Log.e(tag, "Error stopping tour", e)
-            addLog("Tour stop error: ${e.message}")
-            Responses.error(Response.Status.INTERNAL_ERROR, "Internal error")
-        }
+    /** Stops the tour only. The camera that is playing keeps playing; POST /api/stop stops both. */
+    fun handleTourStop(): Response = guarded(log, tag, "Tour stop") {
+        state.tourRunning = false
+        addLog("Tour stopped")
+        onTourStop()
+        Responses.success("Tour stopped", "tourActive" to false)
     }
 
     fun handleGetTourStatus(): Response {
@@ -78,11 +52,11 @@ internal class TourHandlers(
             put("cameraCount", cameras.size)
             put("currentStream", state.currentStreamName ?: JSONObject.NULL)
         }
-        addLog("Tour status: ${if (state.tourRunning) "active" else "inactive"}")
         return newFixedLengthResponse(Response.Status.OK, "application/json", status.toString())
     }
 
     companion object {
+        private const val DEFAULT_DURATION_SECONDS = 10
         private const val MIN_DURATION_SECONDS = 1
         private const val MAX_DURATION_SECONDS = 3600
     }

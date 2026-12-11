@@ -24,6 +24,7 @@ internal object Responses {
             400 -> "Bad Request"
             401 -> "Unauthorized"
             403 -> "Forbidden"
+            404 -> "Not Found"
             405 -> "Method Not Allowed"
             411 -> "Length Required"
             413 -> "Payload Too Large"
@@ -36,8 +37,24 @@ internal object Responses {
     fun json(status: Response.IStatus, body: JSONObject): Response =
         newFixedLengthResponse(status, "application/json", body.toString())
 
+    /** Every error body is {success:false, message}. */
     fun error(status: Response.IStatus, message: String): Response =
-        json(status, JSONObject().put("error", message))
+        json(status, JSONObject().put("success", false).put("message", message))
+
+    /** A 200 with {success:true, message} plus any data fields. */
+    fun success(message: String, vararg fields: Pair<String, Any?>): Response {
+        val body = JSONObject().put("success", true).put("message", message)
+        for ((key, value) in fields) {
+            body.put(key, value ?: JSONObject.NULL)
+        }
+        return json(Response.Status.OK, body)
+    }
+
+    fun methodNotAllowed(allow: String): Response {
+        val response = error(Response.Status.METHOD_NOT_ALLOWED, "Method not allowed")
+        response.addHeader("Allow", allow)
+        return response
+    }
 
     fun reject(result: GuardResult.Reject): Response {
         val redirect = result.redirectTo

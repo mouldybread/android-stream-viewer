@@ -17,6 +17,8 @@ Home Assistant integration for Android Stream Viewer with support for intent-bas
 - [Dashboard Examples](#dashboard-examples)
 - [Troubleshooting](#troubleshooting)
 
+Every route, field and status code is listed in [API.md](../API.md).
+
 ## Setup
 
 ### Prerequisites
@@ -58,8 +60,9 @@ rest_command:
     payload: >
       {"go2rtcUrl": "http://<GO2RTC_IP>:1984", "streamName": "{{ camera }}", "protocol": "{{ protocol | default('mse') }}"}
 # Launch app with intent (requires display launcher app, which has its own access code)
+# The device address comes from the device_ip field, so each call can target another device
   launch_app_with_intent:
-    url: "http://<DEVICE_IP>:9091/api/launch-intent"
+    url: "http://{{ device_ip }}:9091/api/launch-intent"
     method: POST
     content_type: "application/json"
     headers:
@@ -75,9 +78,9 @@ rest_command:
       X-Access-Code: !secret stream_viewer_access_code
     payload: >
       {"go2rtcUrl": "http://<GO2RTC_IP>:1984", "streamName": "{{ state_attr('sensor.stream_viewer_status', 'defaultStream') }}", "protocol": "mse"}
-# Stop stream
+# Stop the stream: ends a tour and playback, and the TV returns to the idle screen
   stream_viewer_stop:
-    url: "http://<DEVICE_IP>:9090/api/tour/stop"
+    url: "http://<DEVICE_IP>:9090/api/stop"
     method: POST
     headers:
       X-Access-Code: !secret stream_viewer_access_code
@@ -90,7 +93,7 @@ rest_command:
       X-Access-Code: !secret stream_viewer_access_code
     payload: >
       {"duration": {{ duration | default(10) }}}
-# Stop tour
+# Stop tour (the camera that is playing keeps playing)
   stream_viewer_tour_stop:
     url: "http://<DEVICE_IP>:9090/api/tour/stop"
     method: POST
@@ -139,6 +142,7 @@ Replace `<DEVICE_IP>` with your Android device's IP address. Each sensor sends t
       unique_id: stream_viewer_camera_names
       value_template: "{{ value }}"
 ```
+A comma inside a camera name is shown as a space, because the list is separated by commas.
 #### Full camera data (JSON with IDs, protocols, order, etc.)
 ```yaml
   - resource: http://<DEVICE_IP>:9090/api/cameras
@@ -201,7 +205,10 @@ Replace `<DEVICE_IP>` with your Android device's IP address. Each sensor sends t
         - enabled
         - interval
         - duration
+        - intervalMinutes
+        - durationSeconds
 ```
+`interval` is in minutes and `duration` in seconds. `intervalMinutes` and `durationSeconds` carry the same numbers with the unit in the name.
 #### Server logs (optional - for debugging)
 ```yaml
   - resource: http://<DEVICE_IP>:9090/api/logs
@@ -211,7 +218,7 @@ Replace `<DEVICE_IP>` with your Android device's IP address. Each sensor sends t
     sensor:
       name: "Stream Viewer Logs"
       unique_id: stream_viewer_logs
-      value_template: "{{ value.split('\n') | length }} lines"
+      value_template: '{{ value.split("\n") | length }} lines'
 ```
 
 ### 3. Add Input Select (input_select.yaml)
@@ -274,7 +281,7 @@ stream_viewer_play_default:
   alias: "Stream Viewer: Play Default Camera"
   sequence:
     - service: rest_command.stream_viewer_play_default
-# Stop current stream
+# Stop current stream (also ends a running tour)
 stream_viewer_stop:
   alias: "Stream Viewer: Stop Stream"
   sequence:
@@ -291,7 +298,7 @@ stream_viewer_start_tour:
     - service: rest_command.stream_viewer_tour_start
       data:
         duration: "{{ duration }}"
-# Stop camera tour
+# Stop camera tour (the camera that is playing keeps playing)
 stream_viewer_stop_tour:
   alias: "Stream Viewer: Stop Tour"
   sequence:
@@ -412,7 +419,7 @@ Intent-based launching allows you to directly open the Stream Viewer app with a 
 2. Display Launcher launches Stream Viewer with the specified camera name as an intent extra
 3. Stream Viewer receives the intent and automatically loads the requested camera
 
-The intent can only pick a camera that is already saved in Stream Viewer. It does not need Stream Viewer's access code.
+The intent can only pick a camera that is already saved in Stream Viewer. It does not need Stream Viewer's access code. The camera name is matched against the camera name and the stream name, ignoring case. A camera named `1` or `true` works as well, even though Display Launcher sends those values as a number or a boolean.
 
 ### Advantages Over API Method
 - Works even if Stream Viewer is not running
@@ -623,6 +630,7 @@ cards:
 - **Intent-based camera launching** (requires Display Launcher app)
 - Persistent go2rtc server URL configuration
 - Access code on every API call, shown and replaced on the TV
+- Stop command that ends a tour and playback and returns the TV to the idle screen
 
 ### Use Cases
 - Display front door camera on doorbell press
@@ -639,7 +647,7 @@ cards:
 ### Everything returns 401 or the sensors are unavailable
 1. Check `stream_viewer_access_code` in `secrets.yaml` against the code on the TV (hold select on the remote).
 2. If you pressed **New code** on the TV, update the secret and reload the YAML configuration.
-3. Test from a computer: `curl -H "X-Access-Code: 123456" http://<DEVICE_IP>:9090/api/health` and `curl -H "X-Access-Code: 123456" http://<DEVICE_IP>:9090/api/status`
+3. Test from a computer: `curl.exe -H "X-Access-Code: 123456" http://<DEVICE_IP>:9090/api/health` and `curl.exe -H "X-Access-Code: 123456" http://<DEVICE_IP>:9090/api/status`
 
 ### 429 Too Many Requests
 Too many wrong codes were sent. The reply has a `Retry-After` header with the wait in seconds. Fix the secret, then wait. Restarting the app clears the lockout.
@@ -647,9 +655,12 @@ Too many wrong codes were sent. The reply has a `Retry-After` header with the wa
 ### 403 Forbidden
 Use the device's IP address in the URL. Hostnames, reverse proxies and DNS names that point at the device are refused.
 
+### 400, 404 or 405
+The reply body is `{"success": false, "message": "..."}` and the message names the problem: a missing or wrong-typed field, a go2rtc address that is refused, an unknown camera id (404), or a path used with the wrong method (405, with an `Allow` header). Home Assistant logs a failed REST command with this status; `curl.exe -i` shows the body. See [API.md](../API.md).
+
 ### Camera list not populating
 1. Check sensor state: `sensor.stream_viewer_camera_names`
-2. Verify endpoint: `curl -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/camera-names`
+2. Verify endpoint: `curl.exe -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/camera-names`
 3. Confirm automation is enabled
 4. Verify sensor entity ID matches automation
 
@@ -663,7 +674,7 @@ Use the device's IP address in the URL. Hostnames, reverse proxies and DNS names
 ### Intent launching not working
 1. Confirm Display Launcher app is installed and running
 2. Verify Display Launcher is on port 9091 and that `display_launcher_access_code` is correct
-3. Check camera names match exactly (case-sensitive)
+3. Check the camera name matches a saved camera name or stream name (case does not matter)
 4. Ensure go2rtc server URL is configured in Stream Viewer web UI
 5. Test with ADB: `adb shell am start -n com.tpn.streamviewer/.MainActivity --es camera_name "CAMERA_NAME"`
 
@@ -677,6 +688,9 @@ Use the device's IP address in the URL. Hostnames, reverse proxies and DNS names
 1. Ensure at least one camera is enabled
 2. Check tour status: `sensor.stream_viewer_tour_status`
 3. Verify tour duration is reasonable (>5 seconds)
+
+### Stop does not stop the tour, or the stream keeps playing
+`stream_viewer_stop` calls `/api/stop`, which ends both. `stream_viewer_tour_stop` calls `/api/tour/stop`, which ends the tour only and leaves the current camera playing. If your configuration still has `/api/tour/stop` under `stream_viewer_stop`, change the URL to `/api/stop`.
 
 ### Connection errors
 1. Confirm Android device is on same network

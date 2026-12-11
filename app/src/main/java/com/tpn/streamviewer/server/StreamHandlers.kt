@@ -1,6 +1,5 @@
 package com.tpn.streamviewer.server
 
-import android.util.Log
 import androidx.core.content.edit
 import com.tpn.streamviewer.security.CameraInput
 import com.tpn.streamviewer.security.Redact
@@ -9,63 +8,51 @@ import com.tpn.streamviewer.security.UrlPolicy
 import fi.iki.elonen.NanoHTTPD.IHTTPSession
 import fi.iki.elonen.NanoHTTPD.Response
 import fi.iki.elonen.NanoHTTPD.newFixedLengthResponse
-import org.json.JSONException
 import org.json.JSONObject
 
-/** Stream config, playback status and default-stream routes. Moved from AndroidWebServer. */
+/** Stream config, stop, playback status and default-stream routes. */
 internal class StreamHandlers(
     private val state: ServerState,
     private val log: LogBuffer,
     private val urlPolicy: UrlPolicy,
-    private val onStreamConfig: (String, String, String) -> Unit
+    private val onStreamConfig: (String, String, String) -> Unit,
+    private val onStop: () -> Unit
 ) {
     private val tag = "AndroidWebServer"
 
     private fun addLog(message: String) = log.add(message)
 
-    fun handleStreamConfig(session: IHTTPSession): Response {
-        return try {
-            val postData = extractPostData(session)
-            if (postData.isNullOrBlank()) {
-                return Responses.error(Response.Status.BAD_REQUEST, "Missing request body")
-            }
+    fun handleStreamConfig(session: IHTTPSession): Response = guarded(log, tag, "Stream config") {
+        val json = JsonBody.parseObject(extractPostData(session))
+        val rawUrl = JsonBody.requireString(json, "go2rtcUrl")
+        val streamName = JsonBody.requireString(json, "streamName")
+        val protocol = JsonBody.optString(json, "protocol", "mse")
 
-            val json = try {
-                JSONObject(postData)
-            } catch (je: JSONException) {
-                return Responses.error(Response.Status.BAD_REQUEST, "Invalid JSON")
-            }
-
-            if (!json.has("go2rtcUrl") || !json.has("streamName")) {
-                return Responses.error(Response.Status.BAD_REQUEST, "Missing go2rtcUrl or streamName")
-            }
-
-            val go2rtcUrl = when (val check = urlPolicy.check(json.getString("go2rtcUrl"))) {
-                is UrlCheck.Ok -> check.url
-                is UrlCheck.Rejected -> return Responses.error(Response.Status.BAD_REQUEST, check.reason)
-            }
-            val streamName = json.getString("streamName")
-            if (!CameraInput.isValidStreamName(streamName)) {
-                return Responses.error(Response.Status.BAD_REQUEST, "Invalid stream name")
-            }
-            val protocol = json.optString("protocol", "mse")
-            if (!CameraInput.isValidProtocol(protocol)) {
-                return Responses.error(Response.Status.BAD_REQUEST, "Invalid protocol")
-            }
-
-            state.go2rtcServerUrl = go2rtcUrl
-            state.currentStreamName = streamName
-            state.currentProtocol = protocol
-
-            addLog("Playing: $streamName from ${Redact.url(go2rtcUrl)} (protocol: $protocol)")
-            onStreamConfig(go2rtcUrl, streamName, protocol)
-
-            Responses.json(Response.Status.OK, JSONObject().put("success", true))
-        } catch (e: Exception) {
-            Log.e(tag, "Error configuring stream", e)
-            addLog("Config error: ${e.message}")
-            Responses.error(Response.Status.INTERNAL_ERROR, "Internal error")
+        val go2rtcUrl = when (val check = urlPolicy.check(rawUrl)) {
+            is UrlCheck.Ok -> check.url
+            is UrlCheck.Rejected -> throw BadRequest(check.reason)
         }
+        if (!CameraInput.isValidStreamName(streamName)) throw BadRequest("Invalid stream name")
+        if (!CameraInput.isValidProtocol(protocol)) throw BadRequest("Invalid protocol")
+
+        state.go2rtcServerUrl = go2rtcUrl
+        state.currentStreamName = streamName
+        state.currentProtocol = protocol
+
+        addLog("Playing: $streamName from ${Redact.url(go2rtcUrl)} (protocol: $protocol)")
+        onStreamConfig(go2rtcUrl, streamName, protocol)
+
+        Responses.success("Playing $streamName", "streamName" to streamName, "protocol" to protocol)
+    }
+
+    /** Stops a running tour and playback, and returns the screen to the idle placeholder. */
+    fun handleStop(): Response = guarded(log, tag, "Stop") {
+        state.tourRunning = false
+        state.currentStreamName = null
+        state.currentProtocol = null
+        addLog("Stop requested")
+        onStop()
+        Responses.success("Stopped", "playing" to false, "tourActive" to false)
     }
 
     fun handleGetStatus(): Response {
@@ -77,61 +64,35 @@ internal class StreamHandlers(
             put("go2rtcUrl", Redact.url(state.go2rtcServerUrl))
             put("defaultStream", state.defaultStreamName ?: JSONObject.NULL)
         }
-        addLog("Status requested: ${if (state.currentStreamName != null) "Playing ${state.currentStreamName}" else "Idle"}")
         return newFixedLengthResponse(Response.Status.OK, "application/json", status.toString())
     }
 
-    fun handleSetDefault(session: IHTTPSession): Response {
-        return try {
-            val postData = extractPostData(session)
-            if (postData.isNullOrBlank()) {
-                return Responses.error(Response.Status.BAD_REQUEST, "Missing request body")
-            }
+    fun handleSetDefault(session: IHTTPSession): Response = guarded(log, tag, "Set default") {
+        val json = JsonBody.parseObject(extractPostData(session))
+        if (!json.has("streamName")) throw BadRequest("Missing required field 'streamName'")
 
-            val json = try {
-                JSONObject(postData)
-            } catch (je: JSONException) {
-                return Responses.error(Response.Status.BAD_REQUEST, "Invalid JSON")
-            }
-
-            val requested = if (json.has("streamName") && !json.isNull("streamName")) {
-                json.getString("streamName")
-            } else {
-                null
-            }
-            if (requested != null && !CameraInput.isValidStreamName(requested)) {
-                return Responses.error(Response.Status.BAD_REQUEST, "Invalid stream name")
-            }
-            state.defaultStreamName = requested
-
-            synchronized(state.streamPrefs) {
-                state.streamPrefs.edit { putString("default_stream", state.defaultStreamName) }
-            }
-
-            addLog("Default stream set: ${state.defaultStreamName}")
-
-            val response = JSONObject().apply {
-                put("success", true)
-                put("defaultStream", state.defaultStreamName ?: JSONObject.NULL)
-            }
-
-            Responses.json(Response.Status.OK, response)
-        } catch (e: Exception) {
-            Log.e(tag, "Error setting default", e)
-            addLog("Set default error: ${e.message}")
-            Responses.error(Response.Status.INTERNAL_ERROR, "Internal error")
+        // An explicit null clears the default.
+        val requested: String? = if (json.isNull("streamName")) null else JsonBody.requireString(json, "streamName")
+        if (requested != null && !CameraInput.isValidStreamName(requested)) {
+            throw BadRequest("Invalid stream name")
         }
+        state.defaultStreamName = requested
+
+        synchronized(state.streamPrefs) {
+            state.streamPrefs.edit { putString("default_stream", requested) }
+        }
+        addLog("Default stream set: $requested")
+
+        Responses.success("Default stream set", "defaultStream" to requested)
     }
 
     fun handleGetDefault(): Response {
         val defaultStream = synchronized(state.streamPrefs) {
             state.streamPrefs.getString("default_stream", null)
         }
-
         val response = JSONObject().apply {
             put("defaultStream", defaultStream ?: JSONObject.NULL)
         }
-
         return Responses.json(Response.Status.OK, response)
     }
 }
