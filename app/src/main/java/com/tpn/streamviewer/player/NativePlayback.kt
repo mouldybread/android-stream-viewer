@@ -52,6 +52,8 @@ class NativePlayback(
     fun start(request: PlayRequest) {
         lastRequest = request
         active = true
+        state.webMetrics = PlaybackMetrics.NONE
+        state.pageRecoveringSince = 0L
         // Loading an empty page closes the stream page, with its socket and timers.
         webView.loadDataWithBaseURL(null, "", "text/html", "UTF-8", null)
         webView.visibility = View.GONE
@@ -60,10 +62,15 @@ class NativePlayback(
         media3.start(request)
     }
 
-    /** Stops the native player and gives the screen back to the WebView. Safe when idle. */
+    /**
+     * Stops the native player and gives the screen back to the WebView. Safe when idle. The page's
+     * numbers belong to the stream that is going away, so they are cleared too.
+     */
     fun stop() {
         active = false
         lastRequest = null
+        state.webMetrics = PlaybackMetrics.NONE
+        state.pageRecoveringSince = 0L
         media3.stop()
         surface.visibility = View.GONE
         webView.visibility = View.VISIBLE
@@ -88,7 +95,7 @@ class NativePlayback(
     /** What GET /api/status reports as `playback`. */
     fun metrics(): PlaybackMetrics = when {
         active -> media3.metrics()
-        state.currentStreamName.isNotEmpty() -> PlaybackMetrics(player = PlayerKind.WEBVIEW)
+        state.currentStreamName.isNotEmpty() -> state.webMetrics.copy(player = PlayerKind.WEBVIEW)
         else -> PlaybackMetrics.NONE
     }
 

@@ -2,8 +2,12 @@ package com.tpn.streamviewer.server
 
 import android.content.Context
 import android.util.Log
+import com.tpn.streamviewer.player.PlayerSettings
 
-/** Builds the stream player page from assets/stream.html. Moved from AndroidWebServer.getStreamHtml. */
+/**
+ * Builds the stream player page from assets/stream.html (the shell), assets/player/stream.css and
+ * assets/player/stream.js. Moved from AndroidWebServer.getStreamHtml.
+ */
 internal class StreamPage(
     private val context: Context,
     private val log: LogBuffer
@@ -12,20 +16,20 @@ internal class StreamPage(
 
     private fun addLog(message: String) = log.add(message)
 
+    private fun readAsset(name: String): String =
+        context.assets.open(name).bufferedReader().use { it.readText() }
+
     fun getStreamHtml(streamUrl: String, streamName: String, protocol: String): String {
-        val forceWebRTC = protocol.equals("webrtc", ignoreCase = true)
-        val forceMSE = protocol.equals("mse", ignoreCase = true)
-
-        val safeStreamUrl = streamUrl.replace("\\", "\\\\").replace("'", "\\'")
-        val safeStreamName = streamName.replace("\\", "\\\\").replace("'", "\\'")
-
         return try {
-            val template = context.assets.open("stream.html").bufferedReader().use { it.readText() }
-            val html = template
-                .replace("{{STREAM_URL}}", safeStreamUrl)
-                .replace("{{STREAM_NAME}}", safeStreamName)
-                .replace("{{FORCE_WEBRTC}}", forceWebRTC.toString())
-                .replace("{{FORCE_MSE}}", forceMSE.toString())
+            val lowPower = PlayerSettings(
+                context.getSharedPreferences("stream_settings", Context.MODE_PRIVATE)
+            ).lowPower
+            val html = StreamPageBuilder.build(
+                readAsset("stream.html"),
+                readAsset("player/stream.css"),
+                readAsset("player/stream.js"),
+                StreamPageBuilder.configJson(streamUrl, streamName, protocol, lowPower)
+            )
 
             if (html.contains("stun.l.google")) {
                 Log.e(tag, "CRITICAL: HTML STILL CONTAINS STUN SERVER!")
@@ -34,11 +38,11 @@ internal class StreamPage(
                 Log.d(tag, "STUN verification passed")
             }
 
-            addLog("Stream HTML generated: Name: $safeStreamName, Protocol: $protocol")
+            addLog("Stream HTML generated: Name: $streamName, Protocol: $protocol")
             html
         } catch (e: Exception) {
             Log.e(tag, "Error loading stream template", e)
-            addLog("ERROR loading stream.html: ${e.message}")
+            addLog("ERROR loading the stream page: ${e.message}")
             "Error loading stream"
         }
     }
