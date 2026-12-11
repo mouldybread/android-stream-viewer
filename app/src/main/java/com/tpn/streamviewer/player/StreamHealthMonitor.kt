@@ -8,9 +8,13 @@ import com.tpn.streamviewer.AndroidWebServer
 import com.tpn.streamviewer.supervisor.Backoff
 
 /**
- * Stream watchdog. A stream that stops moving is reloaded, but never faster than the shared
- * backoff allows (5, 10, 20, 40, then 80 seconds) and never during a burn-in blank. Seeing the
- * picture move again resets the backoff.
+ * Stream watchdog, the last resort. A stream that stops moving is reloaded, but never faster than
+ * the shared backoff allows (5, 10, 20, 40, then 80 seconds) and never during a burn-in blank.
+ * Seeing the picture move again resets the backoff.
+ *
+ * The stream page retries by itself and tells the app when it is connecting or backing off. While
+ * it does, the watchdog waits (up to [PAGE_RECOVERY_GRACE_MS]) so two layers do not tear down the
+ * same stream. A page that never recovers is reloaded after the grace time.
  */
 class StreamHealthMonitor(
     private val webView: WebView,
@@ -46,6 +50,12 @@ class StreamHealthMonitor(
         nextRecoveryAt = 0L
     }
 
+    /** True while the page is retrying by itself and has not been at it for too long. */
+    private fun pageIsRecovering(now: Long): Boolean {
+        val since = state.pageRecoveringSince
+        return since != 0L && now - since < PAGE_RECOVERY_GRACE_MS
+    }
+
     /**
      * (Re)starts the stream health watchdog. Safe to call even if monitoring
      * is already running - it always tears down any previous chain first and
@@ -67,8 +77,12 @@ class StreamHealthMonitor(
                 }
 
                 try {
-                    val timeSinceActivity = System.currentTimeMillis() - state.lastStreamActivity
-                    if (timeSinceActivity > streamTimeout && state.currentStreamName.isNotEmpty() && !isBurnInBlankActive()) {
+                    val now = System.currentTimeMillis()
+                    val timeSinceActivity = now - state.lastStreamActivity
+                    if (pageIsRecovering(now)) {
+                        // The page is retrying; do not count this time against the picture.
+                        lastProgressAt = now
+                    } else if (timeSinceActivity > streamTimeout && state.currentStreamName.isNotEmpty() && !isBurnInBlankActive()) {
                         Log.w(tag, "Stream appears frozen (${timeSinceActivity}ms since activity)")
                         serverProvider()?.addLog("Stream timeout detected - attempting recovery")
 
@@ -82,14 +96,14 @@ class StreamHealthMonitor(
                                 return@evaluateJavascript
                             }
                             val t = result?.toDoubleOrNull() ?: -1.0
-                            val now = System.currentTimeMillis()
+                            val checked = System.currentTimeMillis()
                             if (t > lastVideoTime + 0.05 || t < lastVideoTime - 1.0) {
                                 lastVideoTime = t
-                                lastProgressAt = now
+                                lastProgressAt = checked
                                 if (t > 0.0) onPlaybackMoving()
-                            } else if (now - lastProgressAt > streamTimeout && !state.pendingPlayRequest) {
-                                Log.w(tag, "No currentTime progress for ${now - lastProgressAt}ms (t=$t)")
-                                serverProvider()?.addLog("Watchdog: playback stuck at t=$t for ${(now - lastProgressAt) / 1000}s - reloading")
+                            } else if (checked - lastProgressAt > streamTimeout && !state.pendingPlayRequest && !pageIsRecovering(checked)) {
+                                Log.w(tag, "No currentTime progress for ${checked - lastProgressAt}ms (t=$t)")
+                                serverProvider()?.addLog("Watchdog: playback stuck at t=$t for ${(checked - lastProgressAt) / 1000}s - reloading")
                                 recoverWithBackoff()
                             }
                         }
@@ -111,5 +125,10 @@ class StreamHealthMonitor(
         streamHealthCheckActive = false
         streamHealthGeneration++
         streamHealthHandler.removeCallbacksAndMessages(null)
+    }
+
+    companion object {
+        /** How long the page may retry on its own before the watchdog steps in. */
+        const val PAGE_RECOVERY_GRACE_MS = 180_000L
     }
 }

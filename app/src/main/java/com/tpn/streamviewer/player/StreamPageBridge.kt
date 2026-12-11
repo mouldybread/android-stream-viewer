@@ -9,13 +9,16 @@ import android.widget.FrameLayout
 import com.tpn.streamviewer.AndroidWebServer
 
 /**
- * The AndroidInterface object that stream.html calls. Moved from the anonymous object
- * in MainActivity.onCreate; the method names and bodies are unchanged.
+ * The AndroidInterface object that the stream page calls.
+ *
+ * The page owns its retries now (one state machine, one backoff), so it reports its state and its
+ * metrics here instead of calling [onStreamError] for every stall. [onStreamError] stays for
+ * pages that still use it.
  */
 class StreamPageBridge(
     private val activity: Activity,
     private val state: PlayerState,
-    private val webView: WebView,
+    @Suppress("unused") private val webView: WebView,
     private val statusOverlay: FrameLayout,
     private val serverProvider: () -> AndroidWebServer?,
     private val recover: () -> Unit
@@ -36,6 +39,26 @@ class StreamPageBridge(
         }
     }
 
+    /** The page's own state: idle, connecting, playing, backoff or stopped. */
+    @Suppress("unused")
+    @JavascriptInterface
+    fun onStreamState(pageState: String?) {
+        when (pageState) {
+            "connecting", "backoff" -> if (state.pageRecoveringSince == 0L) {
+                state.pageRecoveringSince = System.currentTimeMillis()
+            }
+            "playing", "stopped", "idle" -> state.pageRecoveringSince = 0L
+            else -> Unit
+        }
+    }
+
+    /** A JSON object with the page's playback numbers; see PlaybackMetricsParser. */
+    @Suppress("unused")
+    @JavascriptInterface
+    fun onPlaybackMetrics(json: String?) {
+        state.webMetrics = PlaybackMetricsParser.parse(json, PlayerKind.WEBVIEW)
+    }
+
     @Suppress("unused")
     @JavascriptInterface
     fun onStreamError(message: String) {
@@ -47,11 +70,6 @@ class StreamPageBridge(
             if (message.contains("Empty src attribute") || state.pendingPlayRequest) {
                 Log.d(tag, "Ignoring expected error during stream teardown")
                 return@runOnUiThread
-            }
-
-            if (message.contains("PIPELINE_ERROR_DECODE") || message.contains("MEDIA_ERR_DECODE")) {
-                Log.w(tag, "Decode error detected, switching to software layer type")
-                webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
             }
 
             val now = System.currentTimeMillis()
