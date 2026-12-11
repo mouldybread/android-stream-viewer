@@ -1,19 +1,27 @@
 (function () {
     'use strict';
 
+    var SV = window.SV;
     var cameras = [];
+    var renderedKey = null;
     var serverUrl = '';
+    var statusSeen = false;
+    var webrtcSupported = !!(window.RTCPeerConnection || window.webkitRTCPeerConnection || window.mozRTCPeerConnection);
+    var armedDeleteId = null;
+    var deleteTimer = null;
+    var clearArmed = false;
+    var clearTimer = null;
+    var allowDuplicate = false;
+    var modalOpener = null;
+    var loggedOut = false;
+
     var logsVisible = false;
-    var logsInterval = null;
     var logsPaused = false;
     var autoScrollLogs = true;
-    var webrtcSupported = !!(window.RTCPeerConnection || window.webkitRTCPeerConnection || window.mozRTCPeerConnection);
     var savedLogHashes = new Set();
     var lastLogContent = '';
     var logBatchBuffer = [];
     var saveLogTimeout = null;
-    var clearArmed = false;
-    var clearTimer = null;
 
     function byId(id) {
         return document.getElementById(id);
@@ -23,184 +31,200 @@
         node.classList.toggle('hidden', hidden);
     }
 
-    // Every call goes through here so an expired session sends the user to the sign-in page.
-    async function api(path, options) {
-        var response = await fetch(path, options);
-        if (response.status === 401) {
-            window.location.href = '/login.html';
-            throw new Error('Signed out');
-        }
-        return response;
+    function goLogin() {
+        if (loggedOut) return;
+        loggedOut = true;
+        window.location.href = '/login.html';
     }
 
-    function postJson(path, body) {
-        return api(path, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body)
+    // Every call goes through here so an expired session sends the user to the sign-in page.
+    function api(path, options) {
+        return fetch(path, options).then(function (response) {
+            if (response.status === 401) {
+                goLogin();
+                var error = new Error('Signed out');
+                error.unauthorized = true;
+                throw error;
+            }
+            return response;
         });
     }
 
-    async function errorFrom(response, fallback) {
-        var text = '';
-        try {
-            text = await response.text();
-        } catch (e) {
-            text = '';
-        }
-        return SV.parseErrorMessage(text, fallback);
+    // ---- The status bar: one place for the connection and for the result of the last action ----
+
+    function report(message, kind) {
+        var node = byId('status-message');
+        node.textContent = message;
+        node.className = 'message' + (kind ? ' ' + kind : '');
     }
 
-    function updateStatus(message, type) {
-        var statusDiv = byId('status');
-        statusDiv.textContent = message;
-        statusDiv.className = type || '';
-        if (type === 'success') {
-            setTimeout(function () {
-                if (statusDiv.textContent === message) {
-                    statusDiv.textContent = 'Ready - Waiting for commands';
-                    statusDiv.className = '';
-                }
-            }, 5000);
-        }
+    function renderConnection(state, lastRefresh) {
+        var labels = {
+            connecting: 'Connecting\u2026',
+            connected: '\u25CF Connected',
+            stale: '\u25CF Stale: the device did not answer',
+            unreachable: '\u25CF Device unreachable'
+        };
+        var node = byId('connection-state');
+        node.textContent = labels[state] || labels.connecting;
+        node.className = 'conn conn-' + state;
+        byId('last-refresh').textContent = lastRefresh ? 'Updated ' + SV.formatTime(new Date(lastRefresh)) : '';
     }
 
-    // Persistent logging
-    function saveLogToStorage(log) {
-        try {
-            var hash = log.substring(0, 60);
-            if (savedLogHashes.has(hash)) return;
-            savedLogHashes.add(hash);
+    // ---- Data from the device ----
 
-            logBatchBuffer.push({ timestamp: new Date().toISOString(), message: log });
+    var actions = SVActions.createActions({
+        fetch: api,
+        getCameras: function () { return cameras; },
+        setCameras: function (list) { renderCameras(list); },
+        report: report,
+        newId: function () { return SV.newCameraId(window.crypto); }
+    });
 
-            if (!saveLogTimeout) {
-                saveLogTimeout = setTimeout(function () {
-                    try {
-                        var persistentLogs = JSON.parse(localStorage.getItem('streamViewerLogs') || '[]');
-                        persistentLogs = persistentLogs.concat(logBatchBuffer);
-                        if (persistentLogs.length > 500) {
-                            persistentLogs = persistentLogs.slice(-500);
-                        }
-                        localStorage.setItem('streamViewerLogs', JSON.stringify(persistentLogs));
-                        logBatchBuffer = [];
-                        saveLogTimeout = null;
-                    } catch (e) {
-                        console.error('Failed to batch save logs:', e);
-                    }
-                }, 2000);
+    var sync = SVSync.createSync({
+        fetch: api,
+        now: function () { return Date.now(); },
+        isVisible: function () { return !document.hidden; },
+        setTimeout: function (fn, ms) { return window.setTimeout(fn, ms); },
+        clearTimeout: function (id) { window.clearTimeout(id); },
+        onStatus: renderStatus,
+        onCameras: renderCameras,
+        onTour: renderTour,
+        onConnection: renderConnection,
+        onUnauthorized: goLogin
+    });
+
+    function focusKeyOf(node) {
+        if (!node || !node.closest || !node.closest('#camera-list')) return null;
+        return [node.getAttribute('data-action'), node.getAttribute('data-id'), node.getAttribute('data-protocol')];
+    }
+
+    function restoreFocus(key) {
+        if (!key) return;
+        var buttons = byId('camera-list').querySelectorAll('[data-action]');
+        for (var i = 0; i < buttons.length; i++) {
+            var b = buttons[i];
+            if (b.getAttribute('data-action') === key[0] && b.getAttribute('data-id') === key[1] &&
+                b.getAttribute('data-protocol') === key[2]) {
+                b.focus();
+                return;
             }
-        } catch (e) {
-            console.error('Failed to save log:', e);
         }
     }
 
-    function loadPersistedLogs() {
-        try {
-            var persistentLogs = JSON.parse(localStorage.getItem('streamViewerLogs') || '[]');
-            if (persistentLogs.length > 0) {
-                var logsText = persistentLogs.map(function (l) { return l.timestamp + ' ' + l.message; }).join('\n');
-                return '\n=== PERSISTED LOGS ===\n' + logsText + '\n=== END PERSISTED LOGS ===\n\n';
+    function applyArmedDelete() {
+        if (!armedDeleteId) return;
+        var buttons = byId('camera-list').querySelectorAll('[data-action="delete"]');
+        for (var i = 0; i < buttons.length; i++) {
+            if (buttons[i].getAttribute('data-id') === armedDeleteId) {
+                buttons[i].textContent = 'Delete?';
+                buttons[i].classList.add('armed');
             }
-        } catch (e) {
-            console.error('Failed to load persisted logs:', e);
         }
-        return '';
     }
 
-    // go2rtc URL persistence
+    // Redraws only when the list changed, so a focused button or an open field is left alone.
+    function renderCameras(list) {
+        var key = SV.cameraKey(list);
+        cameras = SV.sortCameras(list);
+        byId('camera-count').textContent = String(cameras.length);
+        if (key === renderedKey) return;
+        renderedKey = key;
+
+        var focusKey = focusKeyOf(document.activeElement);
+        var listNode = byId('camera-list');
+        while (listNode.firstChild) {
+            listNode.removeChild(listNode.firstChild);
+        }
+        if (cameras.length === 0) {
+            listNode.appendChild(SV.buildEmptyState(document));
+            return;
+        }
+        cameras.forEach(function (cam) {
+            listNode.appendChild(SV.buildCameraItem(document, cam, webrtcSupported));
+        });
+        setupDragAndDrop();
+        applyArmedDelete();
+        restoreFocus(focusKey);
+    }
+
     function showUrlLocked(url) {
-        var urlInput = byId('server-url');
-        urlInput.value = url;
-        urlInput.disabled = true;
+        var input = byId('server-url');
+        input.value = url;
+        input.disabled = true;
         setHidden(byId('removeGo2rtcUrlBtn'), false);
     }
 
-    async function loadSavedGo2rtcUrl() {
-        try {
-            var response = await api('/api/status');
-            if (response.ok) {
-                var status = await response.json();
-                if (status.go2rtcUrl) {
-                    localStorage.setItem('go2rtcServerUrl', status.go2rtcUrl);
-                    serverUrl = status.go2rtcUrl;
-                    showUrlLocked(status.go2rtcUrl);
-                    return;
-                }
-            }
-        } catch (e) {
-            console.error('Failed to fetch go2rtc URL from status:', e);
+    function syncGo2rtcUrl(status) {
+        if (status.go2rtcUrl) {
+            localStorage.setItem('go2rtcServerUrl', status.go2rtcUrl);
+            serverUrl = status.go2rtcUrl;
+            showUrlLocked(status.go2rtcUrl);
+            return;
         }
-
-        var savedUrl = localStorage.getItem('go2rtcServerUrl');
-        if (savedUrl) {
-            serverUrl = savedUrl;
-            showUrlLocked(savedUrl);
-            postJson('/api/save-server-url', { url: savedUrl })
-                .catch(function (err) { console.error('Failed to sync server URL to the device', err); });
-        } else {
+        var saved = localStorage.getItem('go2rtcServerUrl');
+        if (saved && !statusSeen) {
+            serverUrl = saved;
+            showUrlLocked(saved);
+            api('/api/save-server-url', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url: saved })
+            }).catch(function (err) { console.error('Failed to sync the server URL to the device', err); });
+        } else if (!saved) {
             byId('server-url').disabled = false;
             setHidden(byId('removeGo2rtcUrlBtn'), true);
         }
     }
 
-    function saveGo2rtcUrl(url) {
-        localStorage.setItem('go2rtcServerUrl', url);
-        serverUrl = url;
-        showUrlLocked(url);
-    }
-
-    function removeGo2rtcUrl() {
-        localStorage.removeItem('go2rtcServerUrl');
-        serverUrl = '';
-        var urlInput = byId('server-url');
-        urlInput.value = '';
-        urlInput.disabled = false;
-        setHidden(byId('removeGo2rtcUrlBtn'), true);
-        updateStatus('\u2713 go2rtc server URL removed', 'success');
-    }
-
-    // Cameras
-    async function loadCameras() {
-        try {
-            var response = await api('/api/cameras');
-            if (!response.ok) throw new Error('Failed to load cameras');
-            cameras = await response.json();
-            renderCameras();
-            loadSavedGo2rtcUrl();
-            updateStatus('\u2713 Cameras loaded', 'success');
-        } catch (error) {
-            console.error('Error loading cameras:', error);
-            updateStatus('\u2717 Failed to load cameras', 'error');
-        }
-    }
-
-    function renderCameras() {
-        var list = byId('camera-list');
-        byId('camera-count').textContent = String(cameras.length);
+    function renderMetrics(playback) {
+        var list = byId('metrics');
         while (list.firstChild) {
             list.removeChild(list.firstChild);
         }
-        if (cameras.length === 0) {
-            list.appendChild(SV.buildEmptyState(document));
-            return;
-        }
-        cameras = SV.sortCameras(cameras);
-        cameras.forEach(function (cam) {
-            list.appendChild(SV.buildCameraItem(document, cam, webrtcSupported));
+        SV.formatPlayback(playback).forEach(function (row) {
+            var term = document.createElement('dt');
+            term.textContent = row.label;
+            var value = document.createElement('dd');
+            value.textContent = row.value;
+            list.appendChild(term);
+            list.appendChild(value);
         });
-        setupDragAndDrop();
     }
 
-    async function changeProtocol(cameraId, protocol) {
-        var camera = cameras.find(function (c) { return c.id === cameraId; });
-        if (camera) {
-            camera.protocol = protocol;
-            await saveCameras();
-            renderCameras();
-            updateStatus('\u2713 ' + camera.name + ': ' + protocol.toUpperCase(), 'success');
+    function renderStatus(status) {
+        syncGo2rtcUrl(status);
+        statusSeen = true;
+
+        var now = byId('now-playing');
+        if (status.displayAttached === false) {
+            now.textContent = 'The Stream Viewer screen is not open on the device';
+        } else if (status.playing && status.streamName) {
+            now.textContent = 'Showing: ' + status.streamName + ' (' + (status.protocol || '?') + ')';
+        } else {
+            now.textContent = 'Nothing is playing';
         }
+
+        // Do not change a control the user is working with.
+        var select = byId('player-select');
+        if (document.activeElement !== select && typeof status.player === 'string') select.value = status.player;
+        var lowPower = byId('low-power-toggle');
+        if (document.activeElement !== lowPower && typeof status.lowPower === 'boolean') lowPower.checked = status.lowPower;
+
+        var inUse = status.playback && status.playback.player;
+        byId('player-note').textContent = inUse && status.player && inUse !== status.player
+            ? 'In use now: ' + inUse + ' (the saved player failed for this camera)'
+            : '';
+        renderMetrics(status.playback);
     }
+
+    function renderTour(tour) {
+        byId('tour-state').textContent = tour && tour.active
+            ? 'Tour running over ' + tour.cameraCount + ' cameras' + (tour.currentStream ? ', now ' + tour.currentStream : '')
+            : 'No tour is running';
+    }
+
+    // ---- Camera list ----
 
     function setupDragAndDrop() {
         var items = document.querySelectorAll('.camera-item');
@@ -219,91 +243,97 @@
             item.addEventListener('drop', function (e) {
                 e.preventDefault();
                 if (draggedItem && draggedItem !== this) {
-                    reorderCameras(draggedItem.getAttribute('data-id'), this.getAttribute('data-id'));
+                    actions.reorder(draggedItem.getAttribute('data-id'), this.getAttribute('data-id'));
                 }
             });
         });
     }
 
-    async function reorderCameras(draggedId, droppedId) {
-        var draggedIdx = cameras.findIndex(function (c) { return c.id === draggedId; });
-        var droppedIdx = cameras.findIndex(function (c) { return c.id === droppedId; });
-        if (draggedIdx < 0 || droppedIdx < 0) return;
-        var removed = cameras.splice(draggedIdx, 1)[0];
-        cameras.splice(droppedIdx, 0, removed);
-        cameras.forEach(function (cam, idx) { cam.order = idx; });
-        await saveCameras();
-        renderCameras();
-        updateStatus('\u2713 Order updated', 'success');
+    function disarmDelete() {
+        armedDeleteId = null;
+        clearTimeout(deleteTimer);
+        renderedKey = null;
+        renderCameras(cameras);
     }
 
-    async function saveCameras() {
-        try {
-            var response = await postJson('/api/cameras', cameras);
-            if (!response.ok) throw new Error(await errorFrom(response, 'Save failed'));
-            return true;
-        } catch (error) {
-            console.error('Error saving cameras:', error);
-            updateStatus('\u2717 Save failed: ' + error.message, 'error');
-            return false;
+    // The first press arms the button, the second press within three seconds deletes.
+    function deleteCamera(id) {
+        if (armedDeleteId !== id) {
+            armedDeleteId = id;
+            clearTimeout(deleteTimer);
+            deleteTimer = setTimeout(disarmDelete, 3000);
+            applyArmedDelete();
+            report('\u26A0\uFE0F Press Delete? again to remove this camera', 'warn');
+            return;
         }
+        clearTimeout(deleteTimer);
+        armedDeleteId = null;
+        actions.deleteCamera(id);
+    }
+
+    function disarmClearAll() {
+        clearArmed = false;
+        var button = byId('clear-all-btn');
+        button.textContent = '\uD83D\uDDD1\uFE0F Clear All';
+        button.classList.remove('armed');
+    }
+
+    function clearAllCameras() {
+        if (!clearArmed) {
+            clearArmed = true;
+            var button = byId('clear-all-btn');
+            button.textContent = '\u26A0\uFE0F Press Again';
+            button.classList.add('armed');
+            clearTimer = setTimeout(disarmClearAll, 3000);
+            report('\u26A0\uFE0F Press the button again to remove every camera', 'warn');
+            return;
+        }
+        clearTimeout(clearTimer);
+        disarmClearAll();
+        actions.clearAll();
+    }
+
+    function removeGo2rtcUrl() {
+        localStorage.removeItem('go2rtcServerUrl');
+        serverUrl = '';
+        var input = byId('server-url');
+        input.value = '';
+        input.disabled = false;
+        setHidden(byId('removeGo2rtcUrlBtn'), true);
+        report('\u2713 go2rtc server URL removed from this browser', 'success');
     }
 
     async function discoverCameras() {
         var url = byId('server-url').value.trim();
-        var discoverStatus = byId('discover-status');
-        if (!url) {
-            updateStatus('\u26A0\uFE0F Please enter server URL', 'error');
-            discoverStatus.textContent = 'Please enter server URL';
-            return;
-        }
-
-        serverUrl = url;
-        discoverStatus.textContent = '\uD83D\uDD0D Discovering...';
-        updateStatus('\uD83D\uDD0D Discovering...', '');
-
-        try {
-            var response = await postJson('/api/discover', { serverUrl: url });
-            if (!response.ok) throw new Error(await errorFrom(response, 'Discovery failed'));
-
-            var streams = await response.json();
-            var streamNames = Object.keys(streams);
-
-            if (streamNames.length === 0) {
-                discoverStatus.textContent = '\u26A0\uFE0F No streams found';
-                updateStatus('\u26A0\uFE0F No streams found', 'error');
-                return;
-            }
-
-            var added = 0;
-            streamNames.forEach(function (streamName) {
-                if (!cameras.find(function (c) { return c.streamName === streamName; })) {
-                    cameras.push({
-                        id: SV.newCameraId(window.crypto),
-                        name: streamName,
-                        streamName: streamName,
-                        enabled: true,
-                        protocol: 'mse',
-                        order: cameras.length
-                    });
-                    added++;
-                }
-            });
-
-            await saveCameras();
-            renderCameras();
-            saveGo2rtcUrl(url);
-
-            discoverStatus.textContent = '\u2713 Found ' + streamNames.length + ' streams, added ' + added + ' new';
-            updateStatus('\u2713 Added ' + added + ' cameras', 'success');
-        } catch (error) {
-            console.error('Discovery error:', error);
-            discoverStatus.textContent = '\u2717 Failed: ' + error.message;
-            updateStatus('\u2717 Discovery failed', 'error');
+        var line = byId('discover-status');
+        line.textContent = url ? '\uD83D\uDD0D Discovering\u2026' : '';
+        var result = await actions.discover(url);
+        if (result.ok && result.found > 0) {
+            localStorage.setItem('go2rtcServerUrl', url);
+            serverUrl = url;
+            showUrlLocked(url);
+            line.textContent = '\u2713 Found ' + result.found + ' streams, added ' + result.added + ' new';
+        } else if (result.ok) {
+            line.textContent = '\u26A0\uFE0F No streams found';
+        } else {
+            line.textContent = '';
         }
     }
 
+    async function testCamera(id) {
+        var url = serverUrl || byId('server-url').value.trim();
+        await actions.testCamera(id, url);
+    }
+
+    // ---- Add camera ----
+
+    function resetAddButton() {
+        allowDuplicate = false;
+        byId('save-camera-btn').textContent = '\uD83D\uDCBE Save';
+    }
+
     function showAddCamera() {
+        modalOpener = document.activeElement;
         byId('add-camera-modal').classList.add('open');
         byId('new-camera-name').focus();
     }
@@ -313,164 +343,34 @@
         byId('new-camera-name').value = '';
         byId('new-camera-stream').value = '';
         byId('new-camera-protocol').value = 'mse';
+        resetAddButton();
+        if (modalOpener && modalOpener.focus) modalOpener.focus();
     }
 
     async function saveNewCamera() {
-        var name = byId('new-camera-name').value.trim();
-        var stream = byId('new-camera-stream').value.trim();
-        var protocol = byId('new-camera-protocol').value;
-
-        if (!name || !stream) {
-            alert('\u26A0\uFE0F Please fill in all fields');
-            return;
-        }
-        var problem = SV.validateCameraFields(name, stream);
-        if (problem) {
-            alert('\u26A0\uFE0F ' + problem);
-            return;
-        }
-        if (cameras.find(function (c) { return c.streamName === stream; })) {
-            if (!confirm('Camera with this stream exists. Add anyway?')) return;
-        }
-
-        cameras.push({
-            id: SV.newCameraId(window.crypto),
-            name: name,
-            streamName: stream,
-            enabled: true,
-            protocol: protocol,
-            order: cameras.length
-        });
-
-        await saveCameras();
-        renderCameras();
-        hideAddCamera();
-        updateStatus('\u2713 Added: ' + name, 'success');
-    }
-
-    async function testCamera(id) {
-        var camera = cameras.find(function (c) { return c.id === id; });
-        if (!camera) return;
-
-        var url = serverUrl;
-        if (!url) {
-            url = byId('server-url').value.trim();
-            if (!url) {
-                alert('\u26A0\uFE0F Please enter go2rtc server URL first');
-                return;
-            }
-            serverUrl = url;
-            saveGo2rtcUrl(url);
-        }
-
-        try {
-            var response = await postJson('/api/config', {
-                go2rtcUrl: url,
-                streamName: camera.streamName,
-                protocol: camera.protocol
-            });
-            if (!response.ok) throw new Error(await errorFrom(response, 'Test failed'));
-            updateStatus('\u25B6\uFE0F Testing: ' + camera.name, 'success');
-        } catch (error) {
-            alert('\u2717 Test failed: ' + error.message);
-            updateStatus('\u2717 Test failed', 'error');
+        var result = await actions.addCamera({
+            name: byId('new-camera-name').value.trim(),
+            streamName: byId('new-camera-stream').value.trim(),
+            protocol: byId('new-camera-protocol').value
+        }, { allowDuplicate: allowDuplicate });
+        if (result.ok) {
+            hideAddCamera();
+        } else if (result.duplicate) {
+            allowDuplicate = true;
+            byId('save-camera-btn').textContent = '\u2795 Add anyway';
         }
     }
 
-    async function toggleCamera(id) {
-        var camera = cameras.find(function (c) { return c.id === id; });
-        if (camera) {
-            camera.enabled = !camera.enabled;
-            await saveCameras();
-            renderCameras();
-            updateStatus((camera.enabled ? '\u2713 Enabled' : '\u23F8\uFE0F Disabled') + ': ' + camera.name, 'success');
-        }
+    // ---- Tour and settings ----
+
+    function startTour() {
+        actions.startTour(parseInt(byId('tour-duration').value, 10));
     }
 
-    async function deleteCamera(id) {
-        var camera = cameras.find(function (c) { return c.id === id; });
-        if (!camera) return;
-        if (!confirm('Delete "' + camera.name + '"?')) return;
-        cameras = cameras.filter(function (c) { return c.id !== id; });
-        await saveCameras();
-        renderCameras();
-        updateStatus('\u2713 Deleted: ' + camera.name, 'success');
-    }
-
-    function disarmClearAll() {
-        clearArmed = false;
-        var btn = byId('clear-all-btn');
-        btn.textContent = '\uD83D\uDDD1\uFE0F Clear All';
-        btn.classList.remove('armed');
-    }
-
-    async function clearAllCameras() {
-        if (!clearArmed) {
-            clearArmed = true;
-            var btn = byId('clear-all-btn');
-            btn.textContent = '\u26A0\uFE0F Click Again';
-            btn.classList.add('armed');
-            clearTimer = setTimeout(disarmClearAll, 3000);
-            return;
-        }
-        clearTimeout(clearTimer);
-        disarmClearAll();
-        cameras = [];
-        await saveCameras();
-        renderCameras();
-        updateStatus('\u2713 Cleared', 'success');
-    }
-
-    // Tour
-    async function startTour() {
-        var duration = parseInt(byId('tour-duration').value, 10);
-        var enabledCameras = cameras.filter(function (c) { return c.enabled; });
-
-        if (enabledCameras.length === 0) {
-            alert('\u26A0\uFE0F No enabled cameras');
-            return;
-        }
-
-        if (!serverUrl) {
-            serverUrl = byId('server-url').value.trim();
-            if (!serverUrl) {
-                alert('\u26A0\uFE0F Please enter go2rtc server URL first');
-                return;
-            }
-            saveGo2rtcUrl(serverUrl);
-        }
-
-        if (!(duration >= 5 && duration <= 600)) {
-            alert('\u26A0\uFE0F Duration must be 5-600 seconds');
-            return;
-        }
-
-        try {
-            var response = await postJson('/api/tour/start', { duration: duration });
-            if (!response.ok) throw new Error(await errorFrom(response, 'Tour start failed'));
-            updateStatus('\u25B6\uFE0F Tour: ' + enabledCameras.length + ' cams, ' + duration + 's each', 'success');
-        } catch (error) {
-            alert('\u2717 Tour failed: ' + error.message);
-            updateStatus('\u2717 Tour failed', 'error');
-        }
-    }
-
-    async function stopTour() {
-        try {
-            var response = await api('/api/tour/stop', { method: 'POST' });
-            if (!response.ok) throw new Error('Stop failed');
-            updateStatus('\u23F9\uFE0F Tour stopped', 'success');
-        } catch (error) {
-            alert('\u2717 Stop failed: ' + error.message);
-            updateStatus('\u2717 Stop failed', 'error');
-        }
-    }
-
-    // Burn-in protection
     function updateBurnInStatus(enabled) {
-        var statusDiv = byId('burn-in-status');
-        statusDiv.classList.toggle('warn', !enabled);
-        statusDiv.textContent = enabled
+        var line = byId('burn-in-status');
+        line.classList.toggle('warn', !enabled);
+        line.textContent = enabled
             ? '\u2713 Protection active: Screen will blank for 1 minute every 2 hours'
             : '\u26A0\uFE0F Protection disabled';
     }
@@ -487,130 +387,154 @@
         }
     }
 
-    async function toggleBurnInProtection() {
+    async function toggleBurnIn() {
         var toggle = byId('burn-in-toggle');
-        var enabled = toggle.checked;
-        try {
-            var response = await postJson('/api/burn-in/toggle', { enabled: enabled });
-            if (!response.ok) throw new Error('Failed to toggle burn-in protection');
-            var result = await response.json();
+        var wanted = toggle.checked;
+        var result = await actions.setBurnIn(wanted);
+        if (result.ok) {
             updateBurnInStatus(result.enabled);
-            updateStatus('\uD83D\uDEE1\uFE0F Burn-in protection ' + (result.enabled ? 'enabled' : 'disabled'), 'success');
-        } catch (error) {
-            console.error('Error toggling burn-in protection:', error);
-            updateStatus('\u2717 Failed to toggle burn-in protection', 'error');
-            toggle.checked = !enabled;
+        } else {
+            toggle.checked = !wanted;
         }
     }
 
-    // Logs
+    function saveSettings(partial) {
+        actions.saveSettings(partial);
+    }
+
+    // ---- Logs: polled only while shown, not paused and the tab is visible ----
+
+    function saveLogToStorage(log) {
+        try {
+            var hash = log.substring(0, 60);
+            if (savedLogHashes.has(hash)) return;
+            savedLogHashes.add(hash);
+            logBatchBuffer.push({ timestamp: new Date().toISOString(), message: log });
+            if (!saveLogTimeout) {
+                saveLogTimeout = setTimeout(function () {
+                    try {
+                        var stored = JSON.parse(localStorage.getItem('streamViewerLogs') || '[]');
+                        stored = stored.concat(logBatchBuffer);
+                        if (stored.length > 500) stored = stored.slice(-500);
+                        localStorage.setItem('streamViewerLogs', JSON.stringify(stored));
+                        logBatchBuffer = [];
+                        saveLogTimeout = null;
+                    } catch (e) {
+                        console.error('Failed to batch save logs:', e);
+                    }
+                }, 2000);
+            }
+        } catch (e) {
+            console.error('Failed to save log:', e);
+        }
+    }
+
+    function loadPersistedLogs() {
+        try {
+            var stored = JSON.parse(localStorage.getItem('streamViewerLogs') || '[]');
+            if (stored.length > 0) {
+                var text = stored.map(function (l) { return l.timestamp + ' ' + l.message; }).join('\n');
+                return '\n=== PERSISTED LOGS ===\n' + text + '\n=== END PERSISTED LOGS ===\n\n';
+            }
+        } catch (e) {
+            console.error('Failed to load persisted logs:', e);
+        }
+        return '';
+    }
+
+    async function fetchLogs() {
+        try {
+            var response = await api('/api/logs');
+            if (!response.ok) throw new Error('Log fetch failed');
+            var logs = await response.text();
+            if (logs === lastLogContent) return true;
+            lastLogContent = logs;
+            var content = byId('logs-content');
+            var box = byId('logs');
+            var wasAtBottom = box.scrollHeight - box.scrollTop <= box.clientHeight + 50;
+            content.textContent = logs || 'No logs yet...';
+            if (logs) {
+                var lines = logs.split('\n').filter(function (line) { return line.trim(); });
+                Array.from(new Set(lines.slice(-5))).forEach(function (log) {
+                    if (log.indexOf('Server started') < 0 && log.indexOf('Server initialized') < 0) saveLogToStorage(log);
+                });
+            }
+            if (wasAtBottom && autoScrollLogs) box.scrollTop = box.scrollHeight;
+            return true;
+        } catch (error) {
+            if (!error.unauthorized) byId('logs-content').textContent = '\u2717 Error: ' + error.message;
+            return false;
+        }
+    }
+
+    var logLoop = SVSync.createLoop({
+        isVisible: function () { return !document.hidden; },
+        setTimeout: function (fn, ms) { return window.setTimeout(fn, ms); },
+        clearTimeout: function (id) { window.clearTimeout(id); }
+    }, fetchLogs);
+
     function toggleLogs() {
         logsVisible = !logsVisible;
-        var logsDiv = byId('logs');
-        var logControls = byId('log-controls');
-
+        var box = byId('logs');
+        var controls = byId('log-controls');
+        box.classList.toggle('visible', logsVisible);
+        setHidden(controls, !logsVisible);
         if (logsVisible) {
-            logsDiv.classList.add('visible');
-            setHidden(logControls, false);
             byId('logs-content').textContent = loadPersistedLogs() + 'Loading...';
-            fetchLogs();
-            if (!logsPaused) logsInterval = setInterval(fetchLogs, 1000);
+            if (!logsPaused) logLoop.start();
         } else {
-            logsDiv.classList.remove('visible');
-            setHidden(logControls, true);
-            if (logsInterval) {
-                clearInterval(logsInterval);
-                logsInterval = null;
-            }
+            logLoop.stop();
         }
     }
 
     function toggleLogPause() {
         logsPaused = !logsPaused;
-        var statusIndicator = byId('log-status');
-        var logsDiv = byId('logs');
-
+        var indicator = byId('log-status');
+        var box = byId('logs');
+        indicator.textContent = logsPaused ? '\u23F8 Paused' : '\u25CF Live';
+        indicator.classList.toggle('paused', logsPaused);
+        box.classList.toggle('paused', logsPaused);
         if (logsPaused) {
-            if (logsInterval) {
-                clearInterval(logsInterval);
-                logsInterval = null;
-            }
-            statusIndicator.textContent = '\u23F8 Paused';
-            statusIndicator.classList.add('paused');
-            logsDiv.classList.add('paused');
-        } else {
-            logsInterval = setInterval(fetchLogs, 1000);
-            statusIndicator.textContent = '\u25CF Live';
-            statusIndicator.classList.remove('paused');
-            logsDiv.classList.remove('paused');
-        }
-    }
-
-    async function fetchLogs() {
-        if (logsPaused) return;
-        try {
-            var response = await api('/api/logs');
-            if (!response.ok) throw new Error('Log fetch failed');
-            var logs = await response.text();
-            if (logs === lastLogContent) return;
-            lastLogContent = logs;
-            var logsContent = byId('logs-content');
-            var logsDiv = byId('logs');
-            var wasAtBottom = logsDiv.scrollHeight - logsDiv.scrollTop <= logsDiv.clientHeight + 50;
-            logsContent.textContent = logs || 'No logs yet...';
-            if (logs) {
-                var logLines = logs.split('\n').filter(function (line) { return line.trim(); });
-                var uniqueLines = Array.from(new Set(logLines.slice(-5)));
-                uniqueLines.forEach(function (log) {
-                    if (log.trim() && log.indexOf('Server started') < 0 && log.indexOf('Server initialized') < 0) {
-                        saveLogToStorage(log);
-                    }
-                });
-            }
-            if (wasAtBottom && autoScrollLogs) logsDiv.scrollTop = logsDiv.scrollHeight;
-        } catch (error) {
-            byId('logs-content').textContent = '\u2717 Error: ' + error.message;
+            logLoop.stop();
+        } else if (logsVisible) {
+            logLoop.start();
         }
     }
 
     async function copyLogs() {
         try {
-            var logsText = byId('logs-content').textContent;
+            var text = byId('logs-content').textContent;
             if (navigator.clipboard && navigator.clipboard.writeText) {
-                await navigator.clipboard.writeText(logsText);
-                updateStatus('\u2713 Logs copied!', 'success');
+                await navigator.clipboard.writeText(text);
             } else {
-                var textarea = document.createElement('textarea');
-                textarea.value = logsText;
-                textarea.className = 'offscreen';
-                document.body.appendChild(textarea);
-                textarea.select();
-                var success = document.execCommand('copy');
-                document.body.removeChild(textarea);
-                if (!success) throw new Error('Copy command failed');
-                updateStatus('\u2713 Logs copied!', 'success');
+                var area = document.createElement('textarea');
+                area.value = text;
+                area.className = 'offscreen';
+                document.body.appendChild(area);
+                area.select();
+                var done = document.execCommand('copy');
+                document.body.removeChild(area);
+                if (!done) throw new Error('Copy command failed');
             }
+            report('\u2713 Logs copied', 'success');
         } catch (error) {
-            alert('\u2717 Copy failed. Use Download instead.');
-            updateStatus('\u2717 Copy failed', 'error');
+            report('\u2717 Copy failed. Use Download instead', 'error');
         }
     }
 
     function downloadLogs() {
         try {
-            var logsText = byId('logs-content').textContent;
-            var timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-            var blob = new Blob([logsText], { type: 'text/plain' });
-            var url = URL.createObjectURL(blob);
-            var a = document.createElement('a');
-            a.href = url;
-            a.download = 'logs-' + timestamp + '.txt';
-            a.click();
+            var text = byId('logs-content').textContent;
+            var stamp = new Date().toISOString().replace(/[:.]/g, '-');
+            var url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+            var link = document.createElement('a');
+            link.href = url;
+            link.download = 'logs-' + stamp + '.txt';
+            link.click();
             URL.revokeObjectURL(url);
-            updateStatus('\u2713 Downloaded', 'success');
+            report('\u2713 Logs downloaded', 'success');
         } catch (error) {
-            alert('\u2717 Download failed: ' + error.message);
-            updateStatus('\u2717 Download failed', 'error');
+            report('\u2717 Download failed: ' + error.message, 'error');
         }
     }
 
@@ -620,8 +544,10 @@
         } catch (e) {
             console.error('Logout request failed:', e);
         }
-        window.location.href = '/login.html';
+        goLogin();
     }
+
+    // ---- Events ----
 
     // One click handler for every button; the markup carries data-action and data-id.
     document.addEventListener('click', function (event) {
@@ -636,32 +562,48 @@
             case 'hide-add': hideAddCamera(); break;
             case 'save-camera': saveNewCamera(); break;
             case 'start-tour': startTour(); break;
-            case 'stop-tour': stopTour(); break;
+            case 'stop-tour': actions.stopTour(); break;
             case 'toggle-logs': toggleLogs(); break;
             case 'pause-logs': toggleLogPause(); break;
             case 'copy-logs': copyLogs(); break;
             case 'download-logs': downloadLogs(); break;
             case 'logout': logout(); break;
-            case 'protocol': changeProtocol(id, target.getAttribute('data-protocol')); break;
+            case 'protocol': actions.setProtocol(id, target.getAttribute('data-protocol')); break;
             case 'test': testCamera(id); break;
-            case 'toggle': toggleCamera(id); break;
+            case 'toggle': actions.toggleCamera(id); break;
             case 'delete': deleteCamera(id); break;
+            case 'move-up': actions.moveCamera(id, -1); break;
+            case 'move-down': actions.moveCamera(id, 1); break;
             default: break;
         }
     });
 
-    byId('burn-in-toggle').addEventListener('change', toggleBurnInProtection);
-    byId('new-camera-name').addEventListener('keypress', function (e) { if (e.key === 'Enter') saveNewCamera(); });
-    byId('new-camera-stream').addEventListener('keypress', function (e) { if (e.key === 'Enter') saveNewCamera(); });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') hideAddCamera(); });
+    byId('burn-in-toggle').addEventListener('change', toggleBurnIn);
+    byId('player-select').addEventListener('change', function () { saveSettings({ player: this.value }); });
+    byId('low-power-toggle').addEventListener('change', function () { saveSettings({ lowPower: this.checked }); });
+    byId('new-camera-name').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveNewCamera(); });
+    byId('new-camera-stream').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') saveNewCamera();
+    });
+    byId('new-camera-stream').addEventListener('input', resetAddButton);
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && byId('add-camera-modal').classList.contains('open')) hideAddCamera();
+    });
     byId('logs').addEventListener('scroll', function () {
         autoScrollLogs = this.scrollHeight - this.scrollTop <= this.clientHeight + 50;
     });
     byId('logs').addEventListener('mouseup', function () {
         var selection = window.getSelection();
-        if (selection.toString().length > 0 && !logsPaused) toggleLogPause();
+        if (selection.toString().length > 0 && !logsPaused && logsVisible) toggleLogPause();
     });
 
-    loadCameras();
+    // A hidden tab stops polling; showing it again refreshes at once.
+    document.addEventListener('visibilitychange', function () {
+        sync.visibilityChanged();
+        logLoop.visibilityChanged();
+    });
+
+    renderConnection('connecting', null);
+    sync.start();
     loadBurnInStatus();
 }());
