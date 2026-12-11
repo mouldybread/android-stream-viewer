@@ -26,9 +26,15 @@ class AccessControl(
         }
     }
 
-    /** Replaces the code and ends every session. */
+    /** Replaces the code with a different one and ends every session. */
     fun regenerateCode(): String = synchronized(lock) {
-        val created = generateCode()
+        val previous = store.getString(KEY_CODE)
+        var created = generateCode()
+        var tries = 0
+        while (created == previous && tries < MAX_REGENERATE_TRIES) {
+            created = generateCode()
+            tries++
+        }
         store.putString(KEY_CODE, created)
         store.remove(KEY_SESSIONS)
         created
@@ -108,6 +114,7 @@ class AccessControl(
         const val KEY_SESSIONS = "session_hashes"
         const val CODE_LENGTH = 6
         const val MAX_SESSIONS = 20
+        private const val MAX_REGENERATE_TRIES = 10
         private const val TOKEN_BYTES = 32
         private const val HEX = "0123456789abcdef"
     }

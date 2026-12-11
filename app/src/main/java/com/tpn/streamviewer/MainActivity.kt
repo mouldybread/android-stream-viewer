@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -31,8 +32,12 @@ import com.tpn.streamviewer.player.PlaceholderScreen
 import com.tpn.streamviewer.player.PlayerController
 import com.tpn.streamviewer.player.PlayerState
 import com.tpn.streamviewer.player.StreamPageBridge
+import com.tpn.streamviewer.security.AccessCodeScreen
+import com.tpn.streamviewer.security.AccessControl
+import com.tpn.streamviewer.security.PrefsSecretStore
 import com.tpn.streamviewer.server.WebServerHost
 import com.tpn.streamviewer.tour.TourController
+import com.tpn.streamviewer.ui.AccessCodeOverlay
 
 class MainActivity : AppCompatActivity() {
     private val tag = "StreamViewer"
@@ -51,6 +56,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var burnIn: BurnInController
     private lateinit var webHost: WebServerHost
     private lateinit var launchIntentHandler: LaunchIntentHandler
+    private lateinit var accessOverlay: AccessCodeOverlay
 
     @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface", "SetTextI18n")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -108,6 +114,12 @@ class MainActivity : AppCompatActivity() {
                 playerState,
                 player
             ) { webHost.webServer }
+
+            // The server and this screen read the same preferences file, so they always agree on the code.
+            val secrets = PrefsSecretStore(applicationContext)
+            accessOverlay = AccessCodeOverlay(this, AccessCodeScreen(AccessControl(secrets), secrets)) {
+                webHost.currentPort
+            }
 
             prefs = getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
             isFirstRun = !prefs.getBoolean("initialized", false)
@@ -189,6 +201,15 @@ class MainActivity : AppCompatActivity() {
                 launchIntentHandler.handleIntent(intent)
             }, 3000)
 
+            // On the very first launch the access code opens on its own; later it opens on a long press of select.
+            Handler(Looper.getMainLooper()).postDelayed({
+                try {
+                    accessOverlay.showIfFirstLaunch()
+                } catch (e: Exception) {
+                    Log.e(tag, "Error showing the access code", e)
+                }
+            }, 1500)
+
         } catch (e: Exception) {
             Log.e(tag, "CRITICAL ERROR in onCreate", e)
             Toast.makeText(this, "Startup error: ${e.message}", Toast.LENGTH_LONG).show()
@@ -199,6 +220,11 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         launchIntentHandler.handleIntent(intent)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (::accessOverlay.isInitialized && accessOverlay.onKey(event)) return true
+        return super.dispatchKeyEvent(event)
     }
 
     @Suppress("DEPRECATION")
@@ -249,6 +275,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         try {
+            if (::accessOverlay.isInitialized) accessOverlay.release()
             player.cancelScheduledPlayAndReload()
             webHost.stop()
             tour.release()
