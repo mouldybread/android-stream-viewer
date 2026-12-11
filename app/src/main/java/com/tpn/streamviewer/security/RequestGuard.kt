@@ -131,11 +131,15 @@ class RequestGuard(
         const val LOGIN_PAGE = "/login.html"
         const val LOGIN_PATH = "/api/login"
         const val MAX_BODY_BYTES = 65_536L
+
+        // The sign-in page and what it loads need no session. theme.js is one of them so the
+        // sign-in page follows the saved theme too.
         private val OPEN_GET_PATHS = setOf(
             "/api/health",
             "/login.html",
             "/login.js",
-            "/style.css"
+            "/style.css",
+            "/theme.js"
         )
     }
 }

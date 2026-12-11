@@ -3,11 +3,16 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light dark">
     <title>Stream Viewer - Sign in</title>
+    <script src="theme.js"></script>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="container login-container">
+    <div class="top-bar">
+        <button id="theme-button" type="button" class="secondary small">Theme: Auto</button>
+    </div>
     <h1>📹 Stream Viewer Control</h1>
     <p class="subtitle">Enter the 6-digit access code shown on the device</p>
     <div class="section">
@@ -20,6 +25,7 @@
             <div class="button-row">
                 <button type="submit" id="login-button">Sign in</button>
             </div>
+            <div class="hint hint-top">The code appears on the TV. On the remote, hold the select button.</div>
         </form>
     </div>
 </div>

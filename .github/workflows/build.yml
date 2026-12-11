@@ -2,7 +2,7 @@ name: Build
 
 # Minimal build check added in P0 (#3) so the file split is compiled before merge.
 # P1 (#4) added the JVM unit tests and the web UI tests, P2 (#5) adds the API contract check.
-# P4c adds the stream page tests (Node, no browser needed).
+# P4c adds the stream page tests (Node, no browser needed). P5 (#8) adds the theme and web app tests.
 # P6 (#9) replaces this with the full PR gate. Lint does not block yet: there is no lint
 # baseline, so existing findings on main would fail the run.
 
@@ -45,6 +45,12 @@ jobs:
       # The runner image includes Node and Python, so these checks need no extra action or install.
       - name: Web UI tests
         run: node --test app/src/test/web/ui.test.js
+
+      - name: Theme tests
+        run: node --test app/src/test/web/theme.test.js
+
+      - name: Web app tests (polling and actions)
+        run: node --test app/src/test/web/sync.test.js app/src/test/web/actions.test.js
 
       - name: Stream page tests
         run: node --test app/src/test/web/stream.test.js
