@@ -12,7 +12,11 @@ import com.tpn.streamviewer.player.PlaceholderScreen
 import com.tpn.streamviewer.player.PlayerController
 import com.tpn.streamviewer.player.PlayerState
 
-/** Burn-in protection. Moved from MainActivity (startBurnInProtection and related). */
+/**
+ * Burn-in protection: the screen goes blank for [DURATION_SECONDS] every [INTERVAL_MINUTES].
+ * There is only ever one schedule and one restore pending; both are tracked so they can be
+ * cancelled. Main thread only.
+ */
 class BurnInController(
     private val activity: Activity,
     private val webView: WebView,
@@ -28,6 +32,9 @@ class BurnInController(
     private val burnInHandler = Handler(Looper.getMainLooper())
     private val burnInInterval = INTERVAL_MINUTES * 60 * 1000L
     private val burnInDuration = DURATION_SECONDS * 1000L
+    private var scheduleRunnable: Runnable? = null
+    private var restoreRunnable: Runnable? = null
+
     var burnInBlankActive = false
         private set
 
@@ -39,6 +46,7 @@ class BurnInController(
 
         if (!burnInProtectionEnabled) {
             Log.d(tag, "Burn-in protection disabled")
+            cancelSchedule()
             return
         }
 
@@ -46,15 +54,25 @@ class BurnInController(
         scheduleBurnInProtection()
     }
 
+    /** Replaces any pending schedule, so enabling twice never starts a second chain. */
     private fun scheduleBurnInProtection() {
         if (!burnInProtectionEnabled) return
+        cancelSchedule()
 
-        burnInHandler.postDelayed({
+        val next = Runnable {
+            scheduleRunnable = null
             if (burnInProtectionEnabled && !isTourActive() && !burnInBlankActive) {
                 triggerBurnInBlank()
             }
             scheduleBurnInProtection()
-        }, burnInInterval)
+        }
+        scheduleRunnable = next
+        burnInHandler.postDelayed(next, burnInInterval)
+    }
+
+    private fun cancelSchedule() {
+        scheduleRunnable?.let { burnInHandler.removeCallbacks(it) }
+        scheduleRunnable = null
     }
 
     private fun triggerBurnInBlank() {
@@ -68,19 +86,28 @@ class BurnInController(
             webView.loadDataWithBaseURL(null, "", "text/html", "UTF-8", null)
         }
 
-        burnInHandler.postDelayed({
-            burnInBlankActive = false
-            Log.d(tag, "Burn-in protection: Restoring display")
-            serverProvider()?.addLog("Burn-in protection: Display restored")
+        val restore = Runnable { restoreDisplay() }
+        restoreRunnable = restore
+        burnInHandler.postDelayed(restore, burnInDuration)
+    }
 
-            activity.runOnUiThread {
-                if (state.currentStreamName.isNotEmpty() && state.currentGo2rtcUrl.isNotEmpty()) {
-                    player.playStream(state.currentGo2rtcUrl, state.currentStreamName, state.currentProtocol, forceFullReload = true)
-                } else {
-                    placeholder.show()
-                }
+    /** Ends a blank, now or when its timer fires, and shows the stream or the placeholder again. */
+    private fun restoreDisplay() {
+        restoreRunnable?.let { burnInHandler.removeCallbacks(it) }
+        restoreRunnable = null
+        if (!burnInBlankActive) return
+
+        burnInBlankActive = false
+        Log.d(tag, "Burn-in protection: Restoring display")
+        serverProvider()?.addLog("Burn-in protection: Display restored")
+
+        activity.runOnUiThread {
+            if (state.currentStreamName.isNotEmpty() && state.currentGo2rtcUrl.isNotEmpty()) {
+                player.playStream(state.currentGo2rtcUrl, state.currentStreamName, state.currentProtocol, forceFullReload = true)
+            } else {
+                placeholder.show()
             }
-        }, burnInDuration)
+        }
     }
 
     fun setBurnInProtection(enabled: Boolean) {
@@ -96,13 +123,17 @@ class BurnInController(
         if (enabled) {
             startBurnInProtection()
         } else {
-            burnInHandler.removeCallbacksAndMessages(null)
+            // Turning it off during a blank brings the picture back at once.
+            cancelSchedule()
+            restoreDisplay()
         }
     }
 
-    /** The burnInHandler line of MainActivity.onDestroy. */
+    /** Cancels the schedule and any pending restore. */
     fun release() {
-        burnInHandler.removeCallbacksAndMessages(null)
+        cancelSchedule()
+        restoreRunnable?.let { burnInHandler.removeCallbacks(it) }
+        restoreRunnable = null
     }
 
     companion object {

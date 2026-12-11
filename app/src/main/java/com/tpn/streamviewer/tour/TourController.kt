@@ -10,7 +10,11 @@ import com.tpn.streamviewer.CameraConfig
 import com.tpn.streamviewer.player.PlayerController
 import com.tpn.streamviewer.player.PlayerState
 
-/** Camera tour scheduling. Moved from MainActivity (startTour, playNextTourCamera, stopTour). */
+/**
+ * Camera tour scheduling. This is the only owner of the tour state: the web server reads
+ * [tourActive] instead of keeping its own flag, so stopping from the API, the web page or an
+ * error here always shows up everywhere. Main thread only, except for reading [tourActive].
+ */
 class TourController(
     private val context: Context,
     private val player: PlayerController,
@@ -21,6 +25,8 @@ class TourController(
 
     private var tourCameras: List<CameraConfig> = emptyList()
     private val tourHandler = Handler(Looper.getMainLooper())
+
+    @Volatile
     var tourActive = false
         private set
     private var tourDuration: Int = 10
@@ -49,17 +55,24 @@ class TourController(
         if (!tourActive || tourCameras.isEmpty()) return
 
         val camera = tourCameras[tourCurrentIndex]
-        val serverUrl = serverProvider()?.getSavedGo2rtcUrl() ?: state.currentGo2rtcUrl
+        val serverUrl = serverProvider()?.getSavedGo2rtcUrl()?.takeIf { it.isNotEmpty() } ?: state.currentGo2rtcUrl
 
         if (serverUrl.isEmpty()) {
             Log.e(tag, "Tour error: No go2rtc server URL configured")
+            serverProvider()?.addLog("Tour stopped: no go2rtc server URL is saved")
             stopTour()
             return
         }
 
         Log.d(tag, "Tour: Playing camera ${tourCurrentIndex + 1}/${tourCameras.size}: ${camera.name}")
 
-        player.playStream(serverUrl, camera.streamName, camera.protocol)
+        // A camera that fails to start must not stall the tour: the next one is always scheduled.
+        try {
+            player.playStream(serverUrl, camera.streamName, camera.protocol)
+        } catch (e: Exception) {
+            Log.e(tag, "Tour: could not play ${camera.name}", e)
+            serverProvider()?.addLog("Tour: could not play ${camera.name}")
+        }
 
         tourCurrentIndex = (tourCurrentIndex + 1) % tourCameras.size
 
@@ -77,8 +90,9 @@ class TourController(
         Log.d(tag, "Tour stopped")
     }
 
-    /** The tourHandler line of MainActivity.onDestroy. */
+    /** Cancels the tour timer. */
     fun release() {
+        tourActive = false
         tourHandler.removeCallbacksAndMessages(null)
     }
 }
