@@ -1,8 +1,8 @@
 name: Build
 
 # Minimal build check added in P0 (#3) so the file split is compiled before merge.
-# P1 (#4) adds the JVM unit tests. P6 (#9) replaces this with the full PR gate.
-# Lint does not block yet: there is no lint baseline, so existing findings on main
+# P1 (#4) adds the JVM unit tests and the web UI tests. P6 (#9) replaces this with the full
+# PR gate. Lint does not block yet: there is no lint baseline, so existing findings on main
 # would fail the run.
 
 on:
@@ -40,6 +40,10 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      # The runner image includes Node, so the web UI tests need no extra action or install.
+      - name: Web UI tests
+        run: node --test app/src/test/web/ui.test.js
 
       # gradlew may be committed without the executable bit, so it runs through bash.
       - name: Unit tests

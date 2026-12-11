@@ -25,6 +25,10 @@ sealed class GuardResult {
 /**
  * One pipeline that runs before any request body is read: Host, method, body size, Origin,
  * then authentication. It never looks at forwarding headers.
+ *
+ * A valid session cookie is accepted before the rate limiter is consulted: a token has 256 bits,
+ * so there is nothing to guess, and a lockout caused by someone else's wrong codes must not
+ * shut a signed-in browser out. Access codes sent in a header stay rate limited.
  */
 class RequestGuard(
     private val access: AccessControl,
@@ -68,6 +72,11 @@ class RequestGuard(
             return GuardResult.Allow
         }
 
+        val session = parseCookie(req.headers["cookie"], SESSION_COOKIE)
+        if (session != null && access.isValidSession(session)) {
+            return GuardResult.Allow
+        }
+
         val wait = limiter.retryAfterSeconds(req.peerAddress)
         if (wait > 0) {
             return GuardResult.Reject(429, "Too many attempts", retryAfterSeconds = wait)
@@ -81,11 +90,6 @@ class RequestGuard(
             }
             limiter.recordFailure(req.peerAddress)
             return GuardResult.Reject(401, "Invalid access code")
-        }
-
-        val session = parseCookie(req.headers["cookie"], SESSION_COOKIE)
-        if (session != null && access.isValidSession(session)) {
-            return GuardResult.Allow
         }
 
         if (method == "GET" && (req.path == "/" || req.path == "/index.html")) {
