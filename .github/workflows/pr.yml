@@ -147,8 +147,9 @@ jobs:
         with:
           persist-credentials: false
 
-      # Compares with the snapshot that dependency-submission.yml uploads from main. Until that
-      # has run once on main, the first pull request may warn or fail here.
+      # Needs the repository's dependency graph enabled (Settings > Advanced Security); without
+      # it the API answers 403 Forbidden. Compares with the snapshot that dependency-submission.yml
+      # uploads from main. Until that has run once on main, the first pull request may warn or fail.
       - name: Review dependencies
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
