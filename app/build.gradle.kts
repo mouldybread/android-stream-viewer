@@ -82,6 +82,8 @@ dependencies {
     implementation(libs.nanohttpd)
 
     testImplementation(libs.junit)
+    // The Android SDK's org.json is a stub on the JVM, so unit tests use the real library.
+    testImplementation(libs.org.json)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 }

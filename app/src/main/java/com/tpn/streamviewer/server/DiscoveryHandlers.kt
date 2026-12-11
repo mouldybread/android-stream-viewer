@@ -3,13 +3,13 @@ package com.tpn.streamviewer.server
 import android.util.Log
 import androidx.core.content.edit
 import com.tpn.streamviewer.CameraConfig
+import com.tpn.streamviewer.security.Redact
+import com.tpn.streamviewer.security.UrlCheck
+import com.tpn.streamviewer.security.UrlPolicy
 import fi.iki.elonen.NanoHTTPD.IHTTPSession
 import fi.iki.elonen.NanoHTTPD.Response
-import fi.iki.elonen.NanoHTTPD.newFixedLengthResponse
 import org.json.JSONException
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 import java.util.UUID
 
@@ -17,6 +17,7 @@ import java.util.UUID
 internal class DiscoveryHandlers(
     private val state: ServerState,
     private val log: LogBuffer,
+    private val urlPolicy: UrlPolicy,
     private val getCameras: () -> List<CameraConfig>,
     private val saveCameras: (List<CameraConfig>) -> Unit
 ) {
@@ -28,52 +29,35 @@ internal class DiscoveryHandlers(
         return try {
             val postData = extractPostData(session)
             if (postData.isNullOrBlank()) {
-                return newFixedLengthResponse(
-                    Response.Status.BAD_REQUEST,
-                    "application/json",
-                    JSONObject().put("error", "Missing request body").toString()
-                )
+                return Responses.error(Response.Status.BAD_REQUEST, "Missing request body")
             }
 
             val json = try {
                 JSONObject(postData)
             } catch (je: JSONException) {
-                return newFixedLengthResponse(
-                    Response.Status.BAD_REQUEST,
-                    "application/json",
-                    JSONObject().put("error", "Invalid JSON: ${je.message}").toString()
-                )
+                return Responses.error(Response.Status.BAD_REQUEST, "Invalid JSON")
             }
 
             if (!json.has("url")) {
-                return newFixedLengthResponse(
-                    Response.Status.BAD_REQUEST,
-                    "application/json",
-                    JSONObject().put("error", "Missing required field 'url'").toString()
-                )
+                return Responses.error(Response.Status.BAD_REQUEST, "Missing required field 'url'")
             }
 
-            val url = json.getString("url").trim().trimEnd('/')
+            val url = when (val check = urlPolicy.check(json.getString("url"))) {
+                is UrlCheck.Ok -> check.url
+                is UrlCheck.Rejected -> return Responses.error(Response.Status.BAD_REQUEST, check.reason)
+            }
             state.go2rtcServerUrl = url
 
             synchronized(state.appPrefs) {
                 state.appPrefs.edit { putString("go2rtc_server_url", url) }
             }
 
-            addLog("go2rtc server URL saved: $url")
-            newFixedLengthResponse(
-                Response.Status.OK,
-                "application/json",
-                JSONObject().put("success", true).toString()
-            )
+            addLog("go2rtc server URL saved: ${Redact.url(url)}")
+            Responses.json(Response.Status.OK, JSONObject().put("success", true))
         } catch (e: Exception) {
             Log.e(tag, "Error saving server URL", e)
             addLog("Save server URL error: ${e.message}")
-            newFixedLengthResponse(
-                Response.Status.INTERNAL_ERROR,
-                "application/json",
-                JSONObject().put("error", e.message).toString()
-            )
+            Responses.error(Response.Status.INTERNAL_ERROR, "Internal error")
         }
     }
 
@@ -82,35 +66,21 @@ internal class DiscoveryHandlers(
             val currentServerUrl = state.go2rtcServerUrl
             if (currentServerUrl.isEmpty()) {
                 addLog("Scan failed: No go2rtc server configured")
-                return newFixedLengthResponse(
+                return Responses.json(
                     Response.Status.BAD_REQUEST,
-                    "application/json",
-                    JSONObject().put("success", false).put("message", "No go2rtc server configured").toString()
+                    JSONObject().put("success", false).put("message", "No go2rtc server configured")
                 )
             }
 
-            addLog("Scanning cameras from: $currentServerUrl")
+            addLog("Scanning cameras from: ${Redact.url(currentServerUrl)}")
 
-            val streamsUrl = "$currentServerUrl/api/streams"
-            val connection = (URL(streamsUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 5000
-                readTimeout = 5000
-                instanceFollowRedirects = true
-            }
-
-            val responseCode = connection.responseCode
-            if (responseCode == 200) {
-                val response = connection.inputStream.bufferedReader().use { it.readText() }
-                val streamsJson = JSONObject(response)
-
-                val newCameras = mutableListOf<CameraConfig>()
+            val result = Go2rtcClient.fetchStreamNames(currentServerUrl)
+            if (result.code == 200) {
                 val existingCameras = getCameras()
+                val newCameras = mutableListOf<CameraConfig>()
                 var order = existingCameras.size
 
-                val keys = streamsJson.keys()
-                while (keys.hasNext()) {
-                    val streamName = keys.next()
+                for (streamName in result.names) {
                     if (existingCameras.none { it.streamName == streamName }) {
                         newCameras.add(
                             CameraConfig(
@@ -126,49 +96,40 @@ internal class DiscoveryHandlers(
                 }
 
                 if (newCameras.isNotEmpty()) {
-                    val allCameras = existingCameras + newCameras
-                    saveCameras(allCameras)
+                    saveCameras(existingCameras + newCameras)
                     addLog("Imported ${newCameras.size} new cameras")
-
-                    newFixedLengthResponse(
+                    Responses.json(
                         Response.Status.OK,
-                        "application/json",
                         JSONObject()
                             .put("success", true)
                             .put("message", "Imported ${newCameras.size} cameras")
                             .put("count", newCameras.size)
-                            .toString()
                     )
                 } else {
                     addLog("No new cameras found")
-                    newFixedLengthResponse(
+                    Responses.json(
                         Response.Status.OK,
-                        "application/json",
                         JSONObject()
                             .put("success", true)
                             .put("message", "No new cameras found")
                             .put("count", 0)
-                            .toString()
                     )
                 }
             } else {
-                addLog("Scan failed: HTTP $responseCode")
-                newFixedLengthResponse(
+                addLog("Scan failed: HTTP ${result.code}")
+                Responses.json(
                     Response.Status.INTERNAL_ERROR,
-                    "application/json",
                     JSONObject()
                         .put("success", false)
-                        .put("message", "Failed to connect to go2rtc server (HTTP $responseCode)")
-                        .toString()
+                        .put("message", "Failed to connect to go2rtc server (HTTP ${result.code})")
                 )
             }
         } catch (e: Exception) {
             Log.e(tag, "Error scanning cameras", e)
             addLog("Scan error: ${e.message}")
-            newFixedLengthResponse(
+            Responses.json(
                 Response.Status.INTERNAL_ERROR,
-                "application/json",
-                JSONObject().put("success", false).put("message", "Error: ${e.message}").toString()
+                JSONObject().put("success", false).put("message", "Could not read cameras from the go2rtc server")
             )
         }
     }
@@ -177,71 +138,48 @@ internal class DiscoveryHandlers(
         return try {
             val postData = extractPostData(session)
             if (postData.isNullOrBlank()) {
-                return newFixedLengthResponse(
-                    Response.Status.BAD_REQUEST,
-                    "application/json",
-                    JSONObject().put("error", "Missing request body").toString()
-                )
+                return Responses.error(Response.Status.BAD_REQUEST, "Missing request body")
             }
 
             val json = try {
                 JSONObject(postData)
             } catch (je: JSONException) {
-                return newFixedLengthResponse(
-                    Response.Status.BAD_REQUEST,
-                    "application/json",
-                    JSONObject().put("error", "Invalid JSON: ${je.message}").toString()
-                )
+                return Responses.error(Response.Status.BAD_REQUEST, "Invalid JSON")
             }
 
             if (!json.has("serverUrl")) {
-                return newFixedLengthResponse(
-                    Response.Status.BAD_REQUEST,
-                    "application/json",
-                    JSONObject().put("error", "Missing serverUrl").toString()
-                )
+                return Responses.error(Response.Status.BAD_REQUEST, "Missing serverUrl")
             }
 
-            val serverUrl = json.getString("serverUrl").trim().trimEnd('/')
+            val serverUrl = when (val check = urlPolicy.check(json.getString("serverUrl"))) {
+                is UrlCheck.Ok -> check.url
+                is UrlCheck.Rejected -> return Responses.error(Response.Status.BAD_REQUEST, check.reason)
+            }
             state.go2rtcServerUrl = serverUrl
 
             synchronized(state.appPrefs) {
                 state.appPrefs.edit { putString("go2rtc_server_url", serverUrl) }
             }
 
-            addLog("Discovering cameras from: $serverUrl")
+            addLog("Discovering cameras from: ${Redact.url(serverUrl)}")
 
-            val url = URL("$serverUrl/api/streams")
-            val connection = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 5000
-                readTimeout = 5000
-                instanceFollowRedirects = true
-            }
+            val result = Go2rtcClient.fetchStreamNames(serverUrl)
+            addLog("Discovery response code: ${result.code}")
 
-            val responseCode = connection.responseCode
-            addLog("Discovery response code: $responseCode")
-
-            if (responseCode == 200) {
-                val response = connection.inputStream.bufferedReader().use { it.readText() }
-                addLog("Discovered streams from go2rtc")
-                newFixedLengthResponse(Response.Status.OK, "application/json", response)
+            if (result.code == 200) {
+                addLog("Discovered ${result.names.size} streams from go2rtc")
+                Responses.json(Response.Status.OK, Go2rtcClient.namesOnlyJson(result.names))
             } else {
-                addLog("Discovery failed with code: $responseCode")
-                newFixedLengthResponse(
+                addLog("Discovery failed with code: ${result.code}")
+                Responses.error(
                     Response.Status.INTERNAL_ERROR,
-                    "application/json",
-                    JSONObject().put("error", "Failed to discover cameras: HTTP $responseCode").toString()
+                    "Failed to discover cameras: HTTP ${result.code}"
                 )
             }
         } catch (e: Exception) {
             Log.e(tag, "Error discovering cameras", e)
             addLog("Discovery error: ${e.message}")
-            newFixedLengthResponse(
-                Response.Status.INTERNAL_ERROR,
-                "application/json",
-                JSONObject().put("error", e.message).toString()
-            )
+            Responses.error(Response.Status.INTERNAL_ERROR, "Could not read cameras from the go2rtc server")
         }
     }
 }

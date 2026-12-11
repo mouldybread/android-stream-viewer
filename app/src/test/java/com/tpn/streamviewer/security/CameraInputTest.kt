@@ -36,4 +36,18 @@ class CameraInputTest {
         assertEquals("Invalid stream name", CameraInput.validate("abc", "Front", ""))
         assertEquals("Invalid stream name", CameraInput.validate("abc", "Front", "fr\u0000ont"))
     }
+
+    @Test
+    fun streamNamesAndProtocols() {
+        assertTrue(CameraInput.isValidStreamName("front door"))
+        assertFalse(CameraInput.isValidStreamName(""))
+        assertFalse(CameraInput.isValidStreamName("a\u0001b"))
+        assertFalse(CameraInput.isValidStreamName("x".repeat(129)))
+        assertTrue(CameraInput.isValidProtocol("mse"))
+        assertTrue(CameraInput.isValidProtocol("webrtc"))
+        assertFalse(CameraInput.isValidProtocol(""))
+        assertFalse(CameraInput.isValidProtocol("ms e"))
+        assertFalse(CameraInput.isValidProtocol("'; drop"))
+        assertFalse(CameraInput.isValidProtocol("a".repeat(17)))
+    }
 }

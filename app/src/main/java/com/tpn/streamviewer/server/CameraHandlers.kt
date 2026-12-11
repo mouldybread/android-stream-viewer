@@ -2,6 +2,7 @@ package com.tpn.streamviewer.server
 
 import android.util.Log
 import com.tpn.streamviewer.CameraConfig
+import com.tpn.streamviewer.security.CameraInput
 import fi.iki.elonen.NanoHTTPD.IHTTPSession
 import fi.iki.elonen.NanoHTTPD.Response
 import fi.iki.elonen.NanoHTTPD.newFixedLengthResponse
@@ -43,12 +44,12 @@ internal class CameraHandlers(
         return try {
             val cameras = getCameras()
             val names = cameras.joinToString(",") { it.name }
-            addLog("Camera names requested: $names")
+            addLog("Camera names requested: ${cameras.size} cameras")
             newFixedLengthResponse(Response.Status.OK, "text/plain", names)
         } catch (e: Exception) {
             Log.e(tag, "Error getting camera names", e)
             addLog("Camera names error: ${e.message}")
-            newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain", "Error: ${e.message}")
+            newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain", "Internal error")
         }
     }
 
@@ -56,33 +57,43 @@ internal class CameraHandlers(
         return try {
             val postData = extractPostData(session)
             if (postData.isNullOrBlank()) {
-                return newFixedLengthResponse(
-                    Response.Status.BAD_REQUEST,
-                    "application/json",
-                    JSONObject().put("error", "Missing request body").toString()
-                )
+                return Responses.error(Response.Status.BAD_REQUEST, "Missing request body")
             }
 
             val jsonArray = try {
                 JSONArray(postData)
             } catch (je: JSONException) {
-                return newFixedLengthResponse(
-                    Response.Status.BAD_REQUEST,
-                    "application/json",
-                    JSONObject().put("error", "Invalid JSON array: ${je.message}").toString()
-                )
+                return Responses.error(Response.Status.BAD_REQUEST, "Invalid JSON array")
+            }
+
+            if (jsonArray.length() > MAX_CAMERAS) {
+                return Responses.error(Response.Status.BAD_REQUEST, "Too many cameras")
             }
 
             val cameras = mutableListOf<CameraConfig>()
             for (i in 0 until jsonArray.length()) {
-                val obj = jsonArray.getJSONObject(i)
+                val obj = jsonArray.optJSONObject(i)
+                    ?: return Responses.error(Response.Status.BAD_REQUEST, "Camera $i is not an object")
+                val id = if (obj.has("id")) obj.optString("id", "") else UUID.randomUUID().toString()
+                val name = obj.optString("name", "")
+                val streamName = obj.optString("streamName", "")
+                val protocol = obj.optString("protocol", "mse")
+
+                val problem = CameraInput.validate(id, name, streamName)
+                if (problem != null) {
+                    return Responses.error(Response.Status.BAD_REQUEST, "Camera $i: $problem")
+                }
+                if (!CameraInput.isValidProtocol(protocol)) {
+                    return Responses.error(Response.Status.BAD_REQUEST, "Camera $i: Invalid protocol")
+                }
+
                 cameras.add(
                     CameraConfig(
-                        id = if (obj.has("id")) obj.getString("id") else UUID.randomUUID().toString(),
-                        name = obj.getString("name"),
-                        streamName = obj.getString("streamName"),
-                        enabled = if (obj.has("enabled")) obj.getBoolean("enabled") else true,
-                        protocol = obj.optString("protocol", "mse"),
+                        id = id,
+                        name = name,
+                        streamName = streamName,
+                        enabled = obj.optBoolean("enabled", true),
+                        protocol = protocol,
                         order = obj.optInt("order", i)
                     )
                 )
@@ -91,19 +102,11 @@ internal class CameraHandlers(
             saveCameras(cameras)
             addLog("Saved ${cameras.size} cameras")
 
-            newFixedLengthResponse(
-                Response.Status.OK,
-                "application/json",
-                JSONObject().put("success", true).toString()
-            )
+            Responses.json(Response.Status.OK, JSONObject().put("success", true))
         } catch (e: Exception) {
             Log.e(tag, "Error saving cameras", e)
             addLog("Save error: ${e.message}")
-            newFixedLengthResponse(
-                Response.Status.INTERNAL_ERROR,
-                "application/json",
-                JSONObject().put("error", e.message).toString()
-            )
+            Responses.error(Response.Status.INTERNAL_ERROR, "Internal error")
         }
     }
 
@@ -111,11 +114,7 @@ internal class CameraHandlers(
         return try {
             val parts = uri.split("/")
             if (parts.size < 4) {
-                return newFixedLengthResponse(
-                    Response.Status.BAD_REQUEST,
-                    "application/json",
-                    JSONObject().put("error", "Malformed camera toggle URI").toString()
-                )
+                return Responses.error(Response.Status.BAD_REQUEST, "Malformed camera toggle URI")
             }
             val cameraId = parts[3]
 
@@ -123,12 +122,8 @@ internal class CameraHandlers(
             val camera = cameras.find { it.id == cameraId }
 
             if (camera == null) {
-                addLog("Toggle failed: Camera $cameraId not found")
-                return newFixedLengthResponse(
-                    Response.Status.NOT_FOUND,
-                    "application/json",
-                    JSONObject().put("error", "Camera not found").toString()
-                )
+                addLog("Toggle failed: camera not found")
+                return Responses.error(Response.Status.NOT_FOUND, "Camera not found")
             }
 
             camera.enabled = !camera.enabled
@@ -143,15 +138,15 @@ internal class CameraHandlers(
                 put("enabled", camera.enabled)
             }
 
-            newFixedLengthResponse(Response.Status.OK, "application/json", response.toString())
+            Responses.json(Response.Status.OK, response)
         } catch (e: Exception) {
             Log.e(tag, "Error toggling camera", e)
             addLog("Toggle error: ${e.message}")
-            newFixedLengthResponse(
-                Response.Status.INTERNAL_ERROR,
-                "application/json",
-                JSONObject().put("error", e.message).toString()
-            )
+            Responses.error(Response.Status.INTERNAL_ERROR, "Internal error")
         }
+    }
+
+    companion object {
+        private const val MAX_CAMERAS = 200
     }
 }

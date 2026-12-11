@@ -12,14 +12,15 @@ internal class LogBuffer(private val tag: String, private val maxLogs: Int = 200
 
     fun add(message: String) {
         val timestamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
-        val logEntry = "[$timestamp] $message"
+        val oneLine = message.replace('\n', ' ').replace('\r', ' ')
+        val logEntry = "[$timestamp] $oneLine"
         synchronized(logs) {
             logs.add(logEntry)
             if (logs.size > maxLogs) {
                 logs.removeFirst()
             }
         }
-        Log.d(tag, message)
+        Log.d(tag, oneLine)
     }
 
     fun text(): String {

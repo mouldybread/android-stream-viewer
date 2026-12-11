@@ -6,9 +6,14 @@ package com.tpn.streamviewer.security
  */
 object CameraInput {
     private val ID = Regex("^[A-Za-z0-9_-]{1,64}$")
+    private val PROTOCOL = Regex("^[A-Za-z0-9]{1,16}$")
     private const val MAX_TEXT = 128
 
     fun isValidId(id: String): Boolean = ID.matches(id)
+
+    fun isValidStreamName(name: String): Boolean = isValidText(name)
+
+    fun isValidProtocol(protocol: String): Boolean = PROTOCOL.matches(protocol)
 
     /** Returns an error message, or null when the three fields are acceptable. */
     fun validate(id: String, name: String, streamName: String): String? {
