@@ -1,0 +1,6 @@
+# Settings for the generated release notes (P6, #9).
+changelog:
+  exclude:
+    authors:
+      - dependabot
+      - dependabot[bot]

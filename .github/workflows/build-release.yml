@@ -1,0 +1,270 @@
+name: Build and release
+
+# P6 (#9). Replaces release.yml.
+#
+# A tag push (vMAJOR.MINOR[.PATCH]) builds the signed APK, attests it and creates a DRAFT release;
+# the maintainer reads the notes and publishes from the Releases page. A manual run is a dry run:
+# it builds and verifies, publishes nothing, and starts from main only, so no other branch can read
+# the signing secrets. See docs/releasing.md.
+#
+# Three jobs with separate permissions:
+#   build   holds the signing secrets, can only read the repository
+#   attest  can write attestations, holds no secrets
+#   publish can write releases, holds no secrets
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Dry run: the version to build, for example 1.2.0. Nothing is published.'
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and verify the signed APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+      code: ${{ steps.tag.outputs.code }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag
+        id: tag
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF: ${{ github.ref }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" = "push" ]; then
+            tag="$REF_NAME"
+          else
+            if [ "$REF" != "refs/heads/main" ]; then
+              echo "::error::A dry run can start from main only (this one started from $REF)"
+              exit 1
+            fi
+            tag="v${INPUT_VERSION#v}"
+          fi
+
+          pattern='^v([0-9]+)\.([0-9]+)(\.([0-9]+))?$'
+          if ! [[ "$tag" =~ $pattern ]]; then
+            echo "::error::'$tag' must look like vMAJOR.MINOR or vMAJOR.MINOR.PATCH, with no suffix"
+            exit 1
+          fi
+          major=$((10#${BASH_REMATCH[1]}))
+          minor=$((10#${BASH_REMATCH[2]}))
+          patch=$((10#${BASH_REMATCH[4]:-0}))
+          if (( minor > 99 || patch > 99 || major > 2000 )); then
+            echo "::error::'$tag': minor and patch must be at most 99 and major at most 2000"
+            exit 1
+          fi
+          code=$((major * 1000000 + minor * 10000 + patch * 100))
+
+          # A new release must be above every existing release tag.
+          while read -r other; do
+            [ -z "$other" ] && continue
+            [ "$other" = "$tag" ] && continue
+            if [[ "$other" =~ $pattern ]]; then
+              other_code=$((10#${BASH_REMATCH[1]} * 1000000 + 10#${BASH_REMATCH[2]} * 10000 + 10#${BASH_REMATCH[4]:-0} * 100))
+              if (( other_code >= code )); then
+                echo "::error::'$tag' is not above the existing tag '$other'"
+                exit 1
+              fi
+            fi
+          done < <(git tag --list 'v[0-9]*')
+
+          # The commit must be on main.
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::The commit $GITHUB_SHA is not on main"
+            exit 1
+          fi
+
+          echo "Release $tag, version name ${tag#v}, version code $code"
+          {
+            echo "tag=$tag"
+            echo "version=${tag#v}"
+            echo "code=$code"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # No cache: a release build must not take anything from a cache that a pull request wrote.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-disabled: true
+
+      - name: Unit tests
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: bash ./gradlew --stacktrace "-PCI_VERSION_NAME=$VERSION" :app:testDebugUnitTest
+
+      - name: Decode the keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/keystore.jks"
+
+      - name: Build the release APK
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+          KEYSTORE_FILE: ${{ runner.temp }}/keystore.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: bash ./gradlew --stacktrace "-PCI_VERSION_NAME=$VERSION" :app:assembleRelease
+
+      - name: Remove the keystore
+        if: ${{ always() }}
+        run: rm -f "$RUNNER_TEMP/keystore.jks"
+
+      - name: Name the APK and write its checksum
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          if [ "${#apks[@]}" -ne 1 ]; then
+            echo "::error::Expected one release APK, found ${#apks[@]}"
+            exit 1
+          fi
+          mkdir release
+          name="StreamViewer-v${VERSION}.apk"
+          cp "${apks[0]}" "release/$name"
+          (cd release && sha256sum "$name" > "$name.sha256")
+
+      - name: Verify the signature, certificate and version
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+          CODE: ${{ steps.tag.outputs.code }}
+          EXPECTED_CERT_SHA256: ${{ vars.EXPECTED_CERT_SHA256 }}
+        run: bash scripts/ci/verify-apk.sh "release/StreamViewer-v${VERSION}.apk" "$EXPECTED_CERT_SHA256" "$VERSION" "$CODE"
+
+      - name: Upload the release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: release/*
+          if-no-files-found: error
+          retention-days: 14
+
+  attest:
+    name: Attest the build provenance
+    if: ${{ github.event_name == 'push' }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: release
+
+      - name: Attest the APK
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/*.apk
+
+  publish:
+    name: Create the draft release
+    if: ${{ github.event_name == 'push' }}
+    needs: [build, attest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.build.outputs.tag }}
+      VERSION: ${{ needs.build.outputs.version }}
+      CODE: ${{ needs.build.outputs.code }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Download the release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: release
+
+      - name: Create the draft release
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" \
+            "release/StreamViewer-v${VERSION}.apk" \
+            "release/StreamViewer-v${VERSION}.apk.sha256" \
+            --draft --verify-tag --generate-notes --title "$TAG"
+
+      # The files are downloaded back from the draft and checked, so a damaged upload is caught
+      # before anyone publishes it.
+      - name: Verify the draft release
+        env:
+          EXPECTED_CERT_SHA256: ${{ vars.EXPECTED_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          release_id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq "[.[] | select(.draft and .tag_name == \"$TAG\")][0].id")
+          if [ -z "$release_id" ] || [ "$release_id" = "null" ]; then
+            echo "::error::The draft release for $TAG was not found"
+            exit 1
+          fi
+          echo "release_id=$release_id" >> "$GITHUB_ENV"
+
+          mkdir check
+          while read -r asset_id asset_name; do
+            gh api -H "Accept: application/octet-stream" \
+              "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" > "check/$asset_name"
+          done < <(gh api "repos/$GITHUB_REPOSITORY/releases/$release_id/assets" \
+            --jq '.[] | "\(.id) \(.name)"')
+
+          apk="StreamViewer-v${VERSION}.apk"
+          cmp "release/$apk" "check/$apk"
+          cmp "release/$apk.sha256" "check/$apk.sha256"
+          (cd check && sha256sum -c "$apk.sha256")
+          bash scripts/ci/verify-apk.sh "check/$apk" "$EXPECTED_CERT_SHA256" "$VERSION" "$CODE"
+          gh attestation verify "check/$apk" \
+            --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/build-release.yml"
+
+      - name: Delete the draft if it failed the checks
+        if: ${{ failure() && env.release_id != '' }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$release_id"
