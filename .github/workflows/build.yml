@@ -1,8 +1,9 @@
 name: Build
 
 # Minimal build check added in P0 (#3) so the file split is compiled before merge.
-# P6 (#9) replaces this with the full PR gate. Lint does not block yet: there is no
-# lint baseline, so existing findings on main would fail the run.
+# P1 (#4) adds the JVM unit tests. P6 (#9) replaces this with the full PR gate.
+# Lint does not block yet: there is no lint baseline, so existing findings on main
+# would fail the run.
 
 on:
   pull_request:
@@ -41,6 +42,9 @@ jobs:
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       # gradlew may be committed without the executable bit, so it runs through bash.
+      - name: Unit tests
+        run: bash ./gradlew --stacktrace :app:testDebugUnitTest
+
       - name: Assemble debug
         run: bash ./gradlew --stacktrace :app:assembleDebug
 
