@@ -245,10 +245,14 @@
         renderMetrics(status.playback);
     }
 
+    // The tour shows in the status bar only while it runs; with no tour the item is empty and hidden.
     function renderTour(tour) {
-        byId('tour-state').textContent = tour && tour.active
-            ? 'Tour running over ' + tour.cameraCount + ' cameras' + (tour.currentStream ? ', now ' + tour.currentStream : '')
-            : 'No tour is running';
+        var node = byId('tour-state');
+        var active = !!(tour && tour.active);
+        node.textContent = active
+            ? '\u25B6\uFE0F Tour running over ' + tour.cameraCount + ' cameras' + (tour.currentStream ? ', now ' + tour.currentStream : '')
+            : '';
+        setHidden(node, !active);
     }
 
     // ---- Camera list ----
