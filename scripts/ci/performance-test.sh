@@ -33,6 +33,12 @@ now_ms() {
     date +%s%N | cut -b1-13
 }
 
+# The most RTSP sessions that were open at the same time. The event log is emptied while a stream
+# plays, so the close of that session can be the first line; a close with nothing open is ignored.
+max_open_sessions() {
+    sort -n "$EVENTS" 2> /dev/null | awk '$2 == "open" { c++; if (c > m) m = c } $2 == "close" && c > 0 { c-- } END { print m + 0 }'
+}
+
 # A number from `dumpsys meminfo` of the app, in kB. KEY is pss, java or native.
 mem_kb() { # key
     adb shell dumpsys meminfo "$PKG" 2> /dev/null | tr -d '\r' | python3 -c '
@@ -209,14 +215,19 @@ scenario_memory() {
     pid1=$(app_pid)
     mem_snapshot "at the end"
     expect "the app process lived through the switches" "$pid0" "$pid1"
-    local opens
+    local opens peak
     opens=$(count_events open)
     if [ "$opens" -ge "$OPENS_MIN" ]; then
         pass "$opens RTSP sessions were opened by $SWITCHES switches"
     else
         fail "only $opens RTSP sessions were opened by $SWITCHES switches (at least $OPENS_MIN)"
     fi
-    expect "the most RTSP sessions open at once" 1 "$(max_open)"
+    peak=$(max_open_sessions)
+    expect "the most RTSP sessions open at once" 1 "$peak"
+    if [ "$peak" != "1" ]; then
+        echo "---- RTSP events: $(wc -l < "$EVENTS") lines, the first 12 (cat -A shows hidden characters) ----"
+        head -n 12 "$EVENTS" | cat -A
+    fi
 
     if [ -n "$PSS_KB" ] && [ -n "$start_pss" ]; then
         local grown=$((PSS_KB - start_pss))
