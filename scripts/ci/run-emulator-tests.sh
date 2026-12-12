@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the emulator test scripts one after the other and fails if any of them fails, so a red
-# smoke test does not hide the playback and lifecycle tests (and the other way round).
+# smoke test does not hide the playback, performance and lifecycle tests (and the other way round).
 #
 #   run-emulator-tests.sh DEBUG_APK
 set -uo pipefail
@@ -14,6 +14,9 @@ bash "$HERE/smoke-test.sh" "$APK" || status=1
 
 echo "======== playback tests ========"
 bash "$HERE/playback-test.sh" "$APK" || status=1
+
+echo "======== performance and memory tests ========"
+bash "$HERE/performance-test.sh" "$APK" || status=1
 
 echo "======== lifecycle tests ========"
 bash "$HERE/lifecycle-test.sh" "$APK" || status=1
