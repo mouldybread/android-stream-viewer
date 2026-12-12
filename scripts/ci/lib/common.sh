@@ -227,18 +227,35 @@ device_state() {
     adb logcat -d -b events 2> /dev/null | grep -E 'am_anr|am_proc_died|am_kill|am_destroy_activity' | tail -n 12
 }
 
+# The whole Media3 log, not a tail: the first attempt of a scenario is the one that matters.
+# ExoPlayerImplInternal and the RTSP tags carry the cause behind an ERROR_CODE.
+media3_log() {
+    echo "---- Media3 logcat (full) ----"
+    adb logcat -d -s Media3Player:V ExoPlayerImplInternal:V RtspClient:V RtspMediaPeriod:V 2> /dev/null
+}
+
+# What the app saved as the go2rtc address, and what the server log says about it.
+prefs_dump() {
+    echo "---- saved go2rtc URL and server log ----"
+    adb shell "run-as $PKG cat shared_prefs/app_prefs.xml" 2> /dev/null | tr -d '\r' | grep go2rtc_server_url || echo "no go2rtc_server_url in app_prefs"
+    http "${AUTH[@]}" "$BASE/api/logs" > /dev/null
+    grep -E "Loaded go2rtc URL|Intent:|Queued|Playing" "$WORK/body" | tail -n 20
+}
+
 diagnostics() {
-    echo "---- logcat (StreamViewer, StreamViewerService, Media3Player, BootReceiver) ----"
-    adb logcat -d -s StreamViewer:V StreamViewerService:V Media3Player:V BootReceiver:V 2> /dev/null | tail -n 200
+    echo "---- logcat (StreamViewer, StreamViewerService, BootReceiver) ----"
+    adb logcat -d -s StreamViewer:V StreamViewerService:V BootReceiver:V 2> /dev/null | tail -n 200
+    media3_log
     echo "---- crashes ----"
     adb logcat -d -b crash 2> /dev/null | tail -n 60
     device_state
     fake diagnostics
 }
 
-# Runs one scenario on a fresh start of the app (extra arguments go to `am start`). When the system
-# killed the app process during it (the emulator's Play services can restart and take the app with
-# them), it runs once more.
+# Runs one scenario on a fresh start of the app (extra arguments go to `am start`). The Media3
+# player is selected again first, so an earlier scenario that fell back to the WebView cannot
+# change this one. When the system killed the app process during it (the emulator's Play services
+# can restart and take the app with them), it runs once more.
 scenario() { # name function [am start arguments...]
     local name=$1 fn=$2 attempt before pid_before pid_after
     shift 2
@@ -250,6 +267,7 @@ scenario() { # name function [am start arguments...]
             return 1
         fi
         wait_until 40 status_is displayAttached true || echo "note: the screen did not attach"
+        post_json /api/settings '{"player": "media3"}' > /dev/null
         pid_before=$(app_pid)
         "$fn"
         fake plug cam1 > /dev/null 2>&1
@@ -257,6 +275,7 @@ scenario() { # name function [am start arguments...]
         if [ "$failures" -eq "$before" ]; then
             return 0
         fi
+        media3_log
         pid_after=$(app_pid)
         if [ "$attempt" -eq 1 ] && [ "$pid_before" != "$pid_after" ]; then
             echo "note: the app process changed ($pid_before to $pid_after) during $name, so the system killed it; running it again"

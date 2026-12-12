@@ -127,9 +127,10 @@ lifecycle_force_stop() {
 
 # Kills the app process and waits for the sticky service to come back without a screen.
 restart_without_screen() {
-    local before after
+    local before after out
     before=$(app_pid)
-    adb shell "run-as $PKG kill -9 $before" > /dev/null 2>&1
+    out=$(adb shell "run-as $PKG kill -9 $before" 2>&1 | tr -d '\r')
+    echo "run-as kill output: ${out:-<none>}"
     sleep 3
     if [ -n "$before" ] && [ "$(app_pid)" = "$before" ]; then
         fail "the app process did not die"
@@ -172,6 +173,7 @@ intent_opens_screen() {
         pass "an intent with a camera name opened the screen and played PlayTwo (stream cam2)"
     else
         fail "the intent did not play the camera"
+        prefs_dump
     fi
     if wait_until 60 status_is playback.codec h264; then
         pass "Media3 decodes it (codec h264)"
