@@ -18,6 +18,7 @@
     var loggedOut = false;
     var dragState = null;
     var playingStream = null;
+    var lastTour = null;
 
     var logsVisible = false;
     var logsPaused = false;
@@ -250,14 +251,24 @@
         setHidden(byId('metrics'), shown === null);
     }
 
-    // The tour shows in the status bar only while it runs; with no tour the item is empty and hidden.
+    // The tour has no status bar item of its own. Starting a tour leaves the message
+    // "Tour: 8 cameras, 60 s each" in the status bar; while the tour runs, this adds
+    // ", playing HALL2" to it and follows the tour from camera to camera.
+    var TOUR_MESSAGE_START = '\u25B6\uFE0F Tour: ';
+    var TOUR_PLAYING = ', playing ';
+
+    function showTourPlaying(tour) {
+        var node = byId('status-message');
+        var text = node.textContent;
+        if (!tour || !tour.active || text.indexOf(TOUR_MESSAGE_START) !== 0) return;
+        var at = text.indexOf(TOUR_PLAYING);
+        var base = at < 0 ? text : text.substring(0, at);
+        node.textContent = tour.currentStream ? base + TOUR_PLAYING + tour.currentStream : base;
+    }
+
     function renderTour(tour) {
-        var node = byId('tour-state');
-        var active = !!(tour && tour.active);
-        node.textContent = active
-            ? '\u25B6\uFE0F Tour running over ' + tour.cameraCount + ' cameras' + (tour.currentStream ? ', now ' + tour.currentStream : '')
-            : '';
-        setHidden(node, !active);
+        lastTour = tour;
+        showTourPlaying(tour);
     }
 
     // ---- Camera list ----
@@ -484,8 +495,14 @@
 
     // ---- Tour and settings ----
 
-    function startTour() {
-        actions.startTour(parseInt(byId('tour-duration').value, 10));
+    // After a successful start the status message is the tour message; add the camera that is
+    // playing from the last tour state, then ask for a fresh state so the name is never missing.
+    async function startTour() {
+        var result = await actions.startTour(parseInt(byId('tour-duration').value, 10));
+        if (result && result.ok) {
+            showTourPlaying(lastTour);
+            sync.refreshNow();
+        }
     }
 
     // Burn-in protection shows in the status bar: a green dot when it is on, a red dot when it is off.
