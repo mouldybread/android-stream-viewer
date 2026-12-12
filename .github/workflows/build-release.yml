@@ -7,6 +7,10 @@ name: Build and release
 # it builds and verifies, publishes nothing, and starts from main only, so no other branch can read
 # the signing secrets. See docs/releasing.md.
 #
+# A dry run with the version left blank builds the nearest v* tag plus the commits since it:
+# versionName is the tag's, versionCode adds the commit count (at most 99), so every test build
+# installs over the one before. A dry run with a version typed in builds exactly that release.
+#
 # Three jobs with separate permissions:
 #   build   holds the signing secrets, can only read the repository
 #   attest  can write attestations, holds no secrets
@@ -19,8 +23,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Dry run: the version to build, for example 1.2.0. Nothing is published.'
-        required: true
+        description: 'Dry run: leave blank for the next test build, or type a version to rehearse, for example 1.2.0. Nothing is published.'
+        required: false
+        default: ''
         type: string
 
 permissions: {}
@@ -64,6 +69,32 @@ jobs:
               echo "::error::A dry run can start from main only (this one started from $REF)"
               exit 1
             fi
+
+            # No version typed: build the nearest tag plus the commits since it, as Gradle does
+            # without -PCI_VERSION_NAME. The name and code are worked out here too, so that
+            # verify-apk.sh checks them against the real APK.
+            if [ -z "${INPUT_VERSION//[[:space:]]/}" ]; then
+              desc=$(git describe --tags --long --match 'v[0-9]*' 2>/dev/null || true)
+              describe_pattern='^v(([0-9]+)\.([0-9]+)(\.([0-9]+))?)-([0-9]+)-g[0-9a-f]+$'
+              if [[ "$desc" =~ $describe_pattern ]]; then
+                name="${BASH_REMATCH[1]}"
+                build=$((10#${BASH_REMATCH[6]}))
+                if (( build > 99 )); then build=99; fi
+                code=$((10#${BASH_REMATCH[2]} * 1000000 + 10#${BASH_REMATCH[3]} * 10000 + 10#${BASH_REMATCH[5]:-0} * 100 + build))
+              else
+                name="0.0.0"
+                code=1
+              fi
+              echo "Dry run of the next test build: version name $name, version code $code (from '${desc:-no tag}')"
+              {
+                echo "tag="
+                echo "version=$name"
+                echo "code=$code"
+                echo "version_arg="
+              } >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
             tag="v${INPUT_VERSION#v}"
           fi
 
@@ -106,6 +137,7 @@ jobs:
             echo "tag=$tag"
             echo "version=${tag#v}"
             echo "code=$code"
+            echo "version_arg=-PCI_VERSION_NAME=${tag#v}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Validate Gradle wrapper
@@ -123,10 +155,15 @@ jobs:
         with:
           cache-disabled: true
 
+      # VERSION_ARG is empty for a dry run without a version: Gradle then reads the version from git.
       - name: Unit tests
         env:
-          VERSION: ${{ steps.tag.outputs.version }}
-        run: bash ./gradlew --stacktrace "-PCI_VERSION_NAME=$VERSION" :app:testDebugUnitTest
+          VERSION_ARG: ${{ steps.tag.outputs.version_arg }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ -n "$VERSION_ARG" ]; then args+=("$VERSION_ARG"); fi
+          bash ./gradlew --stacktrace ${args[@]+"${args[@]}"} :app:testDebugUnitTest
 
       - name: Decode the keystore
         env:
@@ -137,12 +174,16 @@ jobs:
 
       - name: Build the release APK
         env:
-          VERSION: ${{ steps.tag.outputs.version }}
+          VERSION_ARG: ${{ steps.tag.outputs.version_arg }}
           KEYSTORE_FILE: ${{ runner.temp }}/keystore.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: bash ./gradlew --stacktrace "-PCI_VERSION_NAME=$VERSION" :app:assembleRelease
+        run: |
+          set -euo pipefail
+          args=()
+          if [ -n "$VERSION_ARG" ]; then args+=("$VERSION_ARG"); fi
+          bash ./gradlew --stacktrace ${args[@]+"${args[@]}"} :app:assembleRelease
 
       - name: Remove the keystore
         if: ${{ always() }}
