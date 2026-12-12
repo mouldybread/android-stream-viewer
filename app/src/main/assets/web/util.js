@@ -155,7 +155,9 @@
 
     // Builds one camera row from text nodes and attributes only, never from HTML strings.
     // The row is not draggable itself: the handle at its left edge is how a camera is moved.
-    function buildCameraItem(doc, cam, webrtcSupported) {
+    // `playing` is true when this camera is on the screen and playing: its play button then
+    // becomes a pause button.
+    function buildCameraItem(doc, cam, webrtcSupported, playing) {
         var item = make(doc, 'li', 'camera-item' + (cam.enabled ? '' : ' disabled'));
         var id = String(cam.id);
         item.setAttribute('data-id', id);
@@ -180,8 +182,12 @@
         controls.appendChild(selector);
 
         var actions = make(doc, 'div', 'camera-actions');
-        actions.appendChild(actionButton(doc, 'success', '\u25B6\uFE0F', 'test', id, 'Show this camera on the TV'));
-        actions.appendChild(actionButton(doc, 'secondary', cam.enabled ? '\u23F8\uFE0F' : '\u25B6\uFE0F', 'toggle', id,
+        if (playing) {
+            actions.appendChild(actionButton(doc, 'secondary', '\u23F8\uFE0F', 'pause', id, 'Pause: stop showing this camera on the TV'));
+        } else {
+            actions.appendChild(actionButton(doc, 'success', '\u25B6\uFE0F', 'test', id, 'Show this camera on the TV'));
+        }
+        actions.appendChild(actionButton(doc, 'secondary', cam.enabled ? '\uD83D\uDEAB' : '\u2705', 'toggle', id,
             cam.enabled ? 'Disable this camera' : 'Enable this camera'));
         actions.appendChild(actionButton(doc, 'danger', '\uD83D\uDDD1\uFE0F', 'delete', id, 'Delete this camera'));
         controls.appendChild(actions);

@@ -17,6 +17,7 @@
     var modalOpener = null;
     var loggedOut = false;
     var dragState = null;
+    var playingStream = null;
 
     var logsVisible = false;
     var logsPaused = false;
@@ -98,9 +99,14 @@
         onUnauthorized: goLogin
     });
 
+    // Play and pause are one button that swaps its action, so focus treats them as the same control.
+    function focusAction(action) {
+        return action === 'pause' ? 'test' : action;
+    }
+
     function focusKeyOf(node) {
         if (!node || !node.closest || !node.closest('#camera-list')) return null;
-        return [node.getAttribute('data-action'), node.getAttribute('data-id'), node.getAttribute('data-protocol')];
+        return [focusAction(node.getAttribute('data-action')), node.getAttribute('data-id'), node.getAttribute('data-protocol')];
     }
 
     function restoreFocus(key) {
@@ -108,7 +114,7 @@
         var buttons = byId('camera-list').querySelectorAll('[data-action]');
         for (var i = 0; i < buttons.length; i++) {
             var b = buttons[i];
-            if (b.getAttribute('data-action') === key[0] && b.getAttribute('data-id') === key[1] &&
+            if (focusAction(b.getAttribute('data-action')) === key[0] && b.getAttribute('data-id') === key[1] &&
                 b.getAttribute('data-protocol') === key[2]) {
                 b.focus();
                 return;
@@ -150,7 +156,8 @@
             return;
         }
         cameras.forEach(function (cam) {
-            listNode.appendChild(SV.buildCameraItem(document, cam, webrtcSupported));
+            var playing = playingStream !== null && cam.streamName === playingStream;
+            listNode.appendChild(SV.buildCameraItem(document, cam, webrtcSupported, playing));
         });
         applyArmedDelete();
         restoreFocus(focusKey);
@@ -200,9 +207,21 @@
         });
     }
 
+    // The stream that is on the screen and playing, or null.
+    function shownStream(status) {
+        return status.playing && status.displayAttached !== false && status.streamName ? status.streamName : null;
+    }
+
     function renderStatus(status) {
         syncGo2rtcUrl(status);
         statusSeen = true;
+
+        var shown = shownStream(status);
+        if (shown !== playingStream) {
+            playingStream = shown;
+            renderedKey = null;
+            renderCameras(cameras);
+        }
 
         var now = byId('now-playing');
         if (status.displayAttached === false) {
@@ -327,6 +346,21 @@
         clearTimeout(deleteTimer);
         armedDeleteId = null;
         actions.deleteCamera(id);
+    }
+
+    // Pause stops what the screen shows (and a running tour). The button is a play button again at once.
+    async function pauseCamera(id) {
+        var camera = cameras.find(function (c) { return c.id === id; });
+        try {
+            var response = await api('/api/stop', { method: 'POST' });
+            if (!response.ok) throw new Error('Pause failed');
+            playingStream = null;
+            renderedKey = null;
+            renderCameras(cameras);
+            report('\u23F8\uFE0F Paused: ' + (camera ? camera.name : 'camera'), 'success');
+        } catch (error) {
+            if (!error.unauthorized) report('\u2717 ' + error.message, 'error');
+        }
     }
 
     function disarmClearAll() {
@@ -648,6 +682,7 @@
             case 'logout': logout(); break;
             case 'protocol': actions.setProtocol(id, target.getAttribute('data-protocol')); break;
             case 'test': testCamera(id); break;
+            case 'pause': pauseCamera(id); break;
             case 'toggle': actions.toggleCamera(id); break;
             case 'delete': deleteCamera(id); break;
             case 'drag': break; // the pointer and key handlers below move the camera, not a click
