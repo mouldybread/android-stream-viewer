@@ -10,9 +10,11 @@
 #   - force-stop: the server stays down until the app is started again,
 #   - the process is killed: the sticky service restarts it without a screen, a play command is
 #     queued (202) and runs when the screen opens,
-#   - reboot with the screen never opened: the boot receiver starts the service, and a play command
-#     is queued the same way. This runs last.
-# A Display Launcher intent after a reboot needs Display Launcher and stays on the device checklist.
+#   - reboot with the screen never opened: the boot receiver starts the service, a play command is
+#     queued the same way, and then a launch intent with a camera name opens the screen and plays
+#     it, as any launcher or automation would send it. This runs last.
+# Another app starting the activity from the background is limited by Android for that app, so
+# these tests do not cover it.
 set -uo pipefail
 
 APK=${1:?usage: lifecycle-test.sh DEBUG_APK}
@@ -123,31 +125,25 @@ lifecycle_force_stop() {
     fi
 }
 
-# ---- the process is killed ----
-lifecycle_process_death_and_queue() {
-    if ! launch; then
-        fail "the app did not start"
-        return
-    fi
-    wait_until 40 status_is displayAttached true || echo "note: the screen did not attach"
+# Kills the app process and waits for the sticky service to come back without a screen.
+restart_without_screen() {
     local before after
     before=$(app_pid)
     adb shell "run-as $PKG kill -9 $before" > /dev/null 2>&1
     sleep 3
     if [ -n "$before" ] && [ "$(app_pid)" = "$before" ]; then
         fail "the app process did not die"
-        return
+        return 1
     fi
     if wait_until 120 health_ok; then
         after=$(app_pid)
         pass "the service restarted by itself after the process was killed (pid $before to $after)"
     else
         fail "the server did not come back after the process was killed"
-        return
+        return 1
     fi
     http "${AUTH[@]}" "$BASE/api/status" > /dev/null
     expect "no screen is open after the restart" false "$(json displayAttached)"
-    queue_and_open_screen
 }
 
 # A play command while no screen is open is kept (202), and runs when the screen opens.
@@ -166,6 +162,34 @@ queue_and_open_screen() {
         fail "Media3 did not report codec h264 within 60 s"
     fi
     expect "stop" 200 "$(http "${AUTH[@]}" -X POST "$BASE/api/stop")"
+}
+
+# A launch intent with a camera name from another program (a launcher, an automation, adb) opens
+# the screen of a service that runs without one, and plays the camera.
+intent_opens_screen() {
+    adb shell am start -n "$PKG/.MainActivity" --es camera_name PlayTwo > /dev/null
+    if wait_until 60 status_is streamName cam2; then
+        pass "an intent with a camera name opened the screen and played PlayTwo (stream cam2)"
+    else
+        fail "the intent did not play the camera"
+    fi
+    if wait_until 60 status_is playback.codec h264; then
+        pass "Media3 decodes it (codec h264)"
+    else
+        fail "Media3 did not report codec h264 within 60 s"
+    fi
+    expect "stop" 200 "$(http "${AUTH[@]}" -X POST "$BASE/api/stop")"
+}
+
+# ---- the process is killed ----
+lifecycle_process_death_and_queue() {
+    if ! launch; then
+        fail "the app did not start"
+        return
+    fi
+    wait_until 40 status_is displayAttached true || echo "note: the screen did not attach"
+    restart_without_screen || return
+    queue_and_open_screen
 }
 
 # ---- reboot with the screen never opened ----
@@ -204,6 +228,8 @@ lifecycle_reboot() {
     http "${AUTH[@]}" "$BASE/api/status" > /dev/null
     expect "no screen is open after the reboot" false "$(json displayAttached)"
     queue_and_open_screen
+    restart_without_screen || return
+    intent_opens_screen
 }
 
 prepare_app "$APK"

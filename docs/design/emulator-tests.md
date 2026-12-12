@@ -52,11 +52,11 @@ These run the service without a screen.
 - **Port 9090 held by another program** (`nc` on the emulator): the app does not answer while the port is held, and once the port is free the server comes back through its retries (5, 10, 20, 40 and 80 seconds).
 - **Force-stop:** the server stays down until the app is started again.
 - **The process is killed** (`run-as kill -9`): the service is `START_STICKY`, so Android restarts it without a screen. This is the current behaviour; the first notes in #9 assumed the service would not return. `displayAttached` is false, a play command answers 202 with `queued: true`, and it runs when the screen opens.
-- **Reboot with the screen never opened:** after `adb reboot` the boot receiver starts the service, the server answers, and a play command is queued and runs when the screen opens. This runs last because it is the slowest.
+- **Reboot with the screen never opened:** after `adb reboot` the boot receiver starts the service, the server answers, and a play command is queued and runs when the screen opens. Then the process is killed again, and a launch intent with `--es camera_name PlayTwo` opens the screen of the screenless service and plays the camera, as a launcher or an automation would send it. This runs last because it is the slowest.
 
 ## What they do not check
 
-The emulator decodes in software and is not a TV. Latency, dropped frames, memory and the decoder problems of the 4K Chromecast with Google TV stay in the on-device release gate in #9. A Display Launcher intent after a reboot needs Display Launcher itself and stays there too. Nothing here covers Android 11 to 13. The WebView path is not checked against a real stream page: the fake go2rtc has no WebSocket, so the WebView shows that it was asked and how it backs off.
+The emulator decodes in software and is not a TV. Latency, dropped frames, memory and the decoder problems of the 4K Chromecast with Google TV stay in the on-device release gate in #9. Another app that starts the activity from the background is limited by Android for that app; that is not this app's behaviour, so nothing here checks it. Nothing here covers Android 11 to 13. The WebView path is not checked against a real stream page: the fake go2rtc has no WebSocket, so the WebView shows that it was asked and how it backs off.
 
 The fake servers pin mediamtx `v1.22.1` and its SHA-256 in `pr.yml`. Dependabot does not see them; change both together.
 
@@ -89,4 +89,4 @@ bash scripts/ci/lifecycle-test.sh app/build/outputs/apk/debug/app-debug.apk
 
 ## Candidates for later
 
-Android 11 to 13 in the matrix, a Display Launcher test on a device, and a per-camera `player` override test (dropped from #9, not planned).
+Android 11 to 13 in the matrix, and a per-camera `player` override test (dropped from #9, not planned).
