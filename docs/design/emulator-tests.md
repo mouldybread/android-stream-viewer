@@ -1,14 +1,15 @@
 # Emulator tests
 
-The `emulator` job in `.github/workflows/pr.yml` installs the debug APK on an Android TV emulator (API 29 and API 34, `android-tv`, x86, KVM) and runs `scripts/ci/run-emulator-tests.sh`. That script runs three test scripts one after the other and fails if any of them fails, so one red script does not hide the others. `PR gate` needs both API levels.
+The `emulator` job in `.github/workflows/pr.yml` installs the debug APK on an Android TV emulator (API 29 and API 34, `android-tv`, x86, KVM) and runs `scripts/ci/run-emulator-tests.sh`. That script runs four test scripts one after the other and fails if any of them fails, so one red script does not hide the others. `PR gate` needs both API levels.
 
 | Script | Needs | Covers |
 |---|---|---|
 | `smoke-test.sh` | the emulator | the service, the request guard, routes, launch intents, a burn-in blank, the lockout |
 | `playback-test.sh` | the emulator and the fake go2rtc | Media3, tours, an unplugged camera, launch intents, stop during a tour or a blank, the WebView retries |
+| `performance-test.sh` | the emulator and the fake go2rtc | time to the first picture, steady playback, memory over many camera switches |
 | `lifecycle-test.sh` | the emulator and the fake go2rtc | notifications denied, a busy port 9090, force-stop, a killed process, a queued command, a reboot |
 
-`playback-test.sh` and `lifecycle-test.sh` share `scripts/ci/lib/common.sh`. `smoke-test.sh` keeps its own copy of the small helpers because it needs no fake go2rtc.
+`playback-test.sh`, `performance-test.sh` and `lifecycle-test.sh` share `scripts/ci/lib/common.sh`. `smoke-test.sh` keeps its own copy of the small helpers because it needs no fake go2rtc.
 
 ## Smoke test
 
@@ -44,6 +45,14 @@ Each scenario starts the app fresh. If the system killed the app process during 
 - **Burn-in turned off during a blank:** the display comes back within seconds, not after the 40 second blank, and the stream plays again.
 - **WebView retries:** with the player set to `webview` and go2rtc refusing the stream socket, the page asks again after 5, 10 and 20 seconds (the gaps grow), and stops asking after `POST /api/stop`.
 
+## Performance and memory tests
+
+`performance-test.sh` measures what an emulator can measure about the Media3 player. The emulator decodes in software on a shared CI machine, so the numbers say nothing about a Chromecast with Google TV. The checks catch regressions and leaks. The bounds are loose on purpose, and every figure is printed in the log so they can be tightened from real runs.
+
+- **Time to first picture:** three starts of `cam1`, each timed from `POST /api/config` to `playback.codec` `h264` in `/api/status`. The slowest must be under 20 seconds. The polling adds a few hundred milliseconds.
+- **Steady playback:** after 5 seconds to settle, 60 seconds of the 15 fps stream. `playback.reconnects` must not change, and `playback.droppedFrames` must grow by less than 25 percent of the 900 frames the stream sends. When the player reports them, the picture must be 640x360 and the frame rate within 2 of 15. A live-edge lag must be under 3 seconds. Media3 over RTSP is expected to report no live-edge lag (`null`); the log says so and nothing fails.
+- **Memory over many switches:** 6 switches between `cam1` and `cam2` settle the player, then a reading from `dumpsys meminfo` (total PSS, Java heap and native heap). Then 40 switches, two seconds apart, with a reading every 10. Total memory may grow by at most 80 MB and the Java heap by at most 32 MB. The app process must be the same at the end, at least 30 RTSP sessions must have been opened, never more than one at a time, and all must be closed after stop. Both readings are taken while a stream plays, so stopping does not hide a leak.
+
 ## Lifecycle tests
 
 These run the service without a screen.
@@ -62,7 +71,7 @@ These run the service without a screen.
 
 ## What they do not check
 
-The emulator decodes in software and is not a TV. Latency, dropped frames, memory and the decoder problems of the 4K Chromecast with Google TV stay in the on-device release gate in #9. Another app that starts the activity from the background is limited by Android for that app; that is not this app's behaviour, so nothing here checks it. Nothing here covers Android 11 to 13. The WebView path is not checked against a real stream page: the fake go2rtc has no WebSocket, so the WebView shows that it was asked and how it backs off.
+The emulator decodes in software and is not a TV. Latency to a picture on a real display, the frame rate and memory on a real chipset, and the decoder problems of the 4K Chromecast with Google TV stay in the on-device release gate in #9. Another app that starts the activity from the background is limited by Android for that app; that is not this app's behaviour, so nothing here checks it. Nothing here covers Android 11 to 13. The WebView path is not checked against a real stream page: the fake go2rtc has no WebSocket, so the WebView shows that it was asked and how it backs off.
 
 The fake servers pin mediamtx `v1.22.1` and its SHA-256 in `pr.yml`. Dependabot does not see them; change both together.
 
@@ -95,10 +104,11 @@ With an emulator running and the debug APK built (`.\gradlew.bat :app:assembleDe
 bash scripts/ci/smoke-test.sh app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The playback and lifecycle tests also need `mediamtx` (or `MEDIAMTX_BIN`), `ffmpeg` with libx264 and `python3` on the machine that runs the emulator, and ports 1984 and 8554 free. The lifecycle tests reboot the emulator:
+The playback, performance and lifecycle tests also need `mediamtx` (or `MEDIAMTX_BIN`), `ffmpeg` with libx264 and `python3` on the machine that runs the emulator, and ports 1984 and 8554 free. The lifecycle tests reboot the emulator:
 
 ```bash
 bash scripts/ci/playback-test.sh app/build/outputs/apk/debug/app-debug.apk
+bash scripts/ci/performance-test.sh app/build/outputs/apk/debug/app-debug.apk
 bash scripts/ci/lifecycle-test.sh app/build/outputs/apk/debug/app-debug.apk
 ```
 
