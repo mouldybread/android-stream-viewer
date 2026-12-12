@@ -36,6 +36,11 @@
         node.classList.toggle('hidden', hidden);
     }
 
+    // A button's icon and label. The icon is a solid shape in the button's own text colour.
+    function setButton(button, icon, label) {
+        SV.setButton(document, button, icon, label);
+    }
+
     function goLogin() {
         if (loggedOut) return;
         loggedOut = true;
@@ -128,7 +133,7 @@
         var buttons = byId('camera-list').querySelectorAll('[data-action="delete"]');
         for (var i = 0; i < buttons.length; i++) {
             if (buttons[i].getAttribute('data-id') === armedDeleteId) {
-                buttons[i].textContent = 'Delete?';
+                setButton(buttons[i], 'warning', 'Delete?');
                 buttons[i].classList.add('armed');
             }
         }
@@ -270,7 +275,7 @@
     function updateTourButton(tour) {
         var button = byId('tour-toggle-btn');
         var running = !!(tour && tour.active);
-        button.textContent = running ? '\u23F9\uFE0F Stop Tour' : '\u25B6\uFE0F Start Tour';
+        setButton(button, running ? 'stop' : 'play', running ? 'Stop Tour' : 'Start Tour');
         button.classList.toggle('danger', running);
         button.classList.toggle('success', !running);
     }
@@ -396,7 +401,7 @@
     function disarmClearAll() {
         clearArmed = false;
         var button = byId('clear-all-btn');
-        button.textContent = '\uD83D\uDDD1\uFE0F Clear All';
+        setButton(button, 'trash', 'Clear All');
         button.classList.remove('armed');
     }
 
@@ -404,7 +409,7 @@
         if (!clearArmed) {
             clearArmed = true;
             var button = byId('clear-all-btn');
-            button.textContent = '\u26A0\uFE0F Press Again';
+            setButton(button, 'warning', 'Press Again');
             button.classList.add('armed');
             clearTimer = setTimeout(disarmClearAll, 3000);
             report('\u26A0\uFE0F Press the button again to remove every camera', 'warn');
@@ -419,7 +424,7 @@
         urlArmed = false;
         clearTimeout(urlTimer);
         var button = byId('removeGo2rtcUrlBtn');
-        button.textContent = '\uD83D\uDDD1\uFE0F';
+        setButton(button, 'trash', '');
         button.classList.remove('armed');
     }
 
@@ -428,7 +433,7 @@
         if (!urlArmed) {
             urlArmed = true;
             var button = byId('removeGo2rtcUrlBtn');
-            button.textContent = '\u26A0\uFE0F';
+            setButton(button, 'warning', '');
             button.classList.add('armed');
             clearTimeout(urlTimer);
             urlTimer = setTimeout(disarmRemoveUrl, 3000);
@@ -471,7 +476,7 @@
 
     function resetAddButton() {
         allowDuplicate = false;
-        byId('save-camera-btn').textContent = '\uD83D\uDCBE Save';
+        setButton(byId('save-camera-btn'), 'save', 'Save');
     }
 
     function showAddCamera() {
@@ -499,7 +504,7 @@
             hideAddCamera();
         } else if (result.duplicate) {
             allowDuplicate = true;
-            byId('save-camera-btn').textContent = '\u2795 Add anyway';
+            setButton(byId('save-camera-btn'), 'plus', 'Add anyway');
         }
     }
 
@@ -636,7 +641,7 @@
     function toggleLogs() {
         logsVisible = !logsVisible;
         var button = document.querySelector('[data-action="toggle-logs"]');
-        button.textContent = logsVisible ? '\uD83D\uDC41\uFE0F Hide Logs' : '\uD83D\uDC41\uFE0F View Logs';
+        setButton(button, logsVisible ? 'eye-off' : 'eye', logsVisible ? 'Hide Logs' : 'View Logs');
         button.setAttribute('aria-expanded', String(logsVisible));
         button.setAttribute('aria-controls', 'logs');
         var box = byId('logs');
@@ -654,7 +659,7 @@
         logsPaused = !logsPaused;
         var button = byId('pause-logs-btn');
         var box = byId('logs');
-        button.textContent = logsPaused ? '\u25B6\uFE0F Resume Updates' : '\u23F8\uFE0F Pause Updates';
+        setButton(button, logsPaused ? 'play' : 'pause', logsPaused ? 'Resume Updates' : 'Pause Updates');
         box.classList.toggle('paused', logsPaused);
         if (logsPaused) {
             logLoop.stop();

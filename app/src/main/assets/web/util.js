@@ -134,6 +134,23 @@
         return node;
     }
 
+    // A solid single-colour icon. It is drawn by style.css from a mask, in the text colour of the
+    // button it sits in, so it is white on the coloured buttons and follows the theme.
+    function iconNode(doc, name) {
+        var glyph = make(doc, 'span', 'icon icon-' + name);
+        glyph.setAttribute('aria-hidden', 'true');
+        return glyph;
+    }
+
+    // Replaces what a button shows: an icon, then the label if there is one.
+    function setButton(doc, button, icon, label) {
+        while (button.firstChild) {
+            button.removeChild(button.firstChild);
+        }
+        button.appendChild(iconNode(doc, icon));
+        if (label) button.appendChild(doc.createTextNode(label));
+    }
+
     function actionButton(doc, className, label, action, id, description) {
         var button = make(doc, 'button', className, label);
         button.setAttribute('data-action', action);
@@ -142,6 +159,13 @@
             button.setAttribute('aria-label', description);
             button.setAttribute('title', description);
         }
+        return button;
+    }
+
+    // A button that shows only an icon; the description is its accessible name and tooltip.
+    function iconButton(doc, className, icon, action, id, description) {
+        var button = actionButton(doc, className, null, action, id, description);
+        button.appendChild(iconNode(doc, icon));
         return button;
     }
 
@@ -166,7 +190,6 @@
         main.appendChild(actionButton(doc, 'drag-handle', '\u22EE\u22EE', 'drag', id, HANDLE_DESCRIPTION));
         var info = make(doc, 'div', 'camera-info');
         info.appendChild(make(doc, 'h3', '', cam.name));
-        info.appendChild(make(doc, 'p', '', 'Stream: ' + cam.streamName + ' | ' + (cam.enabled ? '\u2713 Enabled' : '\u2717 Disabled')));
         main.appendChild(info);
         item.appendChild(main);
 
@@ -183,13 +206,13 @@
 
         var actions = make(doc, 'div', 'camera-actions');
         if (playing) {
-            actions.appendChild(actionButton(doc, 'secondary', '\u23F8\uFE0F', 'pause', id, 'Pause: stop showing this camera on the TV'));
+            actions.appendChild(iconButton(doc, 'secondary', 'pause', 'pause', id, 'Pause: stop showing this camera on the TV'));
         } else {
-            actions.appendChild(actionButton(doc, 'success', '\u25B6\uFE0F', 'test', id, 'Show this camera on the TV'));
+            actions.appendChild(iconButton(doc, 'success', 'play', 'test', id, 'Show this camera on the TV'));
         }
-        actions.appendChild(actionButton(doc, 'secondary', cam.enabled ? '\uD83D\uDEAB' : '\u2705', 'toggle', id,
+        actions.appendChild(iconButton(doc, 'secondary', cam.enabled ? 'disable' : 'enable', 'toggle', id,
             cam.enabled ? 'Disable this camera' : 'Enable this camera'));
-        actions.appendChild(actionButton(doc, 'danger', '\uD83D\uDDD1\uFE0F', 'delete', id, 'Delete this camera'));
+        actions.appendChild(iconButton(doc, 'danger', 'trash', 'delete', id, 'Delete this camera'));
         controls.appendChild(actions);
         item.appendChild(controls);
         return item;
@@ -206,6 +229,8 @@
         moveCamera: moveCamera,
         formatPlayback: formatPlayback,
         formatTime: formatTime,
+        iconNode: iconNode,
+        setButton: setButton,
         buildEmptyState: buildEmptyState,
         buildCameraItem: buildCameraItem
     };
