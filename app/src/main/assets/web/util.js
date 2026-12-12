@@ -206,9 +206,9 @@
 
         var actions = make(doc, 'div', 'camera-actions');
         if (playing) {
-            actions.appendChild(iconButton(doc, 'secondary', 'pause', 'pause', id, 'Pause: stop showing this camera on the TV'));
+            actions.appendChild(iconButton(doc, 'secondary', 'pause', 'pause', id, 'Pause: stop showing this camera on the device'));
         } else {
-            actions.appendChild(iconButton(doc, 'success', 'play', 'test', id, 'Show this camera on the TV'));
+            actions.appendChild(iconButton(doc, 'success', 'play', 'test', id, 'Show this camera on the device'));
         }
         actions.appendChild(iconButton(doc, 'secondary', cam.enabled ? 'disable' : 'enable', 'toggle', id,
             cam.enabled ? 'Disable this camera' : 'Enable this camera'));
