@@ -3,7 +3,8 @@ name: PR
 # P6 (#9). Replaces the minimal build workflow from P0 (#3).
 #
 # Jobs: build (version rules, unit tests, debug build, lint), web tests (Node and the API
-# contract), CodeQL, dependency review and the Android TV emulator smoke test (API 29 and 34).
+# contract), CodeQL, dependency review and the Android TV emulator tests (API 29 and 34): a smoke
+# test, and playback tests against a fake go2rtc.
 # `PR gate` is the one check a ruleset should require. It lists each job's result, names the
 # failed and skipped ones, and fails on a draft pull request on purpose, so a draft cannot be
 # merged by accident.
@@ -98,11 +99,12 @@ jobs:
       - name: API contract check
         run: python3 scripts/ci/ha-contract.py
 
-  # The debug APK from the build job runs on an Android TV emulator with no go2rtc, so this
-  # checks the service, the web server and its guards on a real Android, not playback.
-  # See docs/design/emulator-tests.md.
+  # The debug APK from the build job runs on an Android TV emulator. smoke-test.sh needs no
+  # go2rtc and checks the service, the web server and its guards on a real Android.
+  # playback-test.sh runs against a fake go2rtc on the runner (mediamtx and ffmpeg) and checks the
+  # Media3 player, the tour and an unplugged camera. See docs/design/emulator-tests.md.
   emulator:
-    name: Emulator smoke test (API ${{ matrix.api-level }})
+    name: Emulator tests (API ${{ matrix.api-level }})
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -122,13 +124,31 @@ jobs:
           name: debug-apk
           path: apk
 
+      # The fake go2rtc: ffmpeg from the runner's package source, and mediamtx from its release
+      # page, checked against a pinned SHA-256 (linux_amd64). Dependabot cannot update these two:
+      # change the version and the checksum together.
+      - name: Install ffmpeg and mediamtx
+        env:
+          MEDIAMTX_VERSION: v1.22.1
+          MEDIAMTX_SHA256: 654fefeaefacec7af6b439ab918cddef24189111a50a6df23ee29aa0c0c31d13
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          curl -fsSL -o "$RUNNER_TEMP/mediamtx.tar.gz" "https://github.com/bluenviron/mediamtx/releases/download/${MEDIAMTX_VERSION}/mediamtx_${MEDIAMTX_VERSION}_linux_amd64.tar.gz"
+          echo "${MEDIAMTX_SHA256}  $RUNNER_TEMP/mediamtx.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/mediamtx"
+          tar -xzf "$RUNNER_TEMP/mediamtx.tar.gz" -C "$RUNNER_TEMP/mediamtx" mediamtx
+          echo "MEDIAMTX_BIN=$RUNNER_TEMP/mediamtx/mediamtx" >> "$GITHUB_ENV"
+          ffmpeg -hide_banner -version | head -n 1
+          "$RUNNER_TEMP/mediamtx/mediamtx" --version
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Run the smoke test
+      - name: Run the emulator tests
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ matrix.api-level }}
@@ -137,7 +157,7 @@ jobs:
           profile: tv_1080p
           disable-animations: true
           emulator-boot-timeout: 900
-          script: bash scripts/ci/smoke-test.sh apk/app-debug.apk
+          script: bash scripts/ci/run-emulator-tests.sh apk/app-debug.apk
 
   codeql:
     name: CodeQL
