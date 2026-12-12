@@ -12,6 +12,7 @@
 <div class="status-bar" role="status" aria-live="polite">
     <span id="connection-state" class="conn conn-connecting">Connecting&hellip;</span>
     <span id="last-refresh" class="refreshed"></span>
+    <span id="burn-in-state" class="hidden"></span>
     <span id="tour-state" class="conn hidden"></span>
     <span id="status-message" class="message">Ready</span>
 </div>
@@ -71,10 +72,6 @@
                     <span>Enable screen blanking (1 min every 2 hours)</span>
                 </label>
             </div>
-            <div class="hint hint-top">
-                💡 Prevents LCD image retention by periodically resting the display. Automatically resumes after 1 minute.
-            </div>
-            <div id="burn-in-status"></div>
         </div>
     </div>
 

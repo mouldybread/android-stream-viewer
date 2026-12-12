@@ -483,12 +483,14 @@
         actions.startTour(parseInt(byId('tour-duration').value, 10));
     }
 
+    // Burn-in protection shows in the status bar: a green dot when it is on, a red dot when it is off.
     function updateBurnInStatus(enabled) {
-        var line = byId('burn-in-status');
-        line.classList.toggle('warn', !enabled);
-        line.textContent = enabled
-            ? '\u2713 Protection active: Screen will blank for 1 minute every 2 hours'
-            : '\u26A0\uFE0F Protection disabled';
+        var node = byId('burn-in-state');
+        node.textContent = enabled
+            ? '\uD83D\uDFE2 Burn-in protection on'
+            : '\uD83D\uDD34 Burn-in protection off';
+        node.title = enabled ? 'The screen blanks for 1 minute every 2 hours' : 'The screen is not blanked';
+        setHidden(node, false);
     }
 
     async function loadBurnInStatus() {
