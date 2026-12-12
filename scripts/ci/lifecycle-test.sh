@@ -126,15 +126,25 @@ lifecycle_force_stop() {
 }
 
 # What the system did with the service after a kill: printed when the server does not come back.
+# The app's own service notification reads "Stopped" when its service was destroyed.
 after_kill_diagnostics() {
+    local pid
+    pid=$(app_pid)
     echo "---- after the kill ----"
-    echo "app pid: $(app_pid)"
+    echo "app pid: $pid"
+    echo "standby bucket: $(adb shell am get-standby-bucket "$PKG" 2> /dev/null | tr -d '\r')"
     adb shell "dumpsys activity services $PKG" 2> /dev/null | head -n 60
     adb shell dumpsys notification --noredact 2> /dev/null | grep -m3 'android.text'
     echo "port 9090 in /proc/net/tcp:"
     adb shell "cat /proc/net/tcp /proc/net/tcp6" 2> /dev/null | tr -d '\r' | grep -i ':2382 ' || echo "none"
-    adb logcat -d -b events 2> /dev/null | grep -E 'am_proc_start|am_create_service|am_destroy_service|am_proc_died|am_crash|am_kill' | grep -F "$PKG" | tail -n 30
-    adb logcat -d -s AndroidWebServer:V StreamViewerService:V ServerSupervisor:V 2> /dev/null | tail -n 40
+    echo "---- ActivityManager lines about the app ----"
+    adb logcat -d -s ActivityManager:V 2> /dev/null | grep -F "$PKG" | tail -n 60
+    echo "---- events about the app ----"
+    adb logcat -d -b events 2> /dev/null | grep -E 'am_proc_start|am_create_service|am_destroy_service|am_proc_died|am_crash|am_kill|am_anr' | grep -F "$PKG" | tail -n 30
+    if [ -n "$pid" ]; then
+        echo "---- everything the new process logged (pid $pid) ----"
+        adb logcat -d --pid="$pid" 2> /dev/null | tail -n 80
+    fi
 }
 
 # Kills the app process and waits for the sticky service to come back without a screen. The shell
