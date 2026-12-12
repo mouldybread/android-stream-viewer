@@ -598,6 +598,10 @@
 
     function toggleLogs() {
         logsVisible = !logsVisible;
+        var button = document.querySelector('[data-action="toggle-logs"]');
+        button.textContent = logsVisible ? '\uD83D\uDC41\uFE0F Hide Logs' : '\uD83D\uDC41\uFE0F View Logs';
+        button.setAttribute('aria-expanded', String(logsVisible));
+        button.setAttribute('aria-controls', 'logs');
         var box = byId('logs');
         box.classList.toggle('visible', logsVisible);
         if (logsVisible) {
