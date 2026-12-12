@@ -84,6 +84,11 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // BuildConfig.DEBUG guards the test-only launch extras (see launch/DebugExtras.kt).
+    buildFeatures {
+        buildConfig = true
+    }
+
     signingConfigs {
         if (releaseSigningAvailable) {
             create("release") {
