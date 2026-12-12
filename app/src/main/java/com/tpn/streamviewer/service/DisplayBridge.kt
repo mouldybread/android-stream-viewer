@@ -10,6 +10,9 @@ interface Display {
     fun stopTour()
     fun stopPlayback()
     fun setBurnIn(enabled: Boolean)
+
+    /** A web server has just started: tell it what the screen is playing. */
+    fun publishState() {}
 }
 
 /**
@@ -56,6 +59,15 @@ class DisplayBridge {
         synchronized(lock) {
             if (display === old) display = null
         }
+    }
+
+    /**
+     * The service built a web server. A screen that started a stream before the server existed (a
+     * launch intent on a cold start) tells the new server what is playing.
+     */
+    fun serverStarted() {
+        val target = synchronized(lock) { display }
+        target?.publishState()
     }
 
     fun play(go2rtcUrl: String, streamName: String, protocol: String): Boolean {

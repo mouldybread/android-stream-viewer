@@ -26,8 +26,10 @@ internal class DiscoveryHandlers(
 
     private fun saveUrl(url: String) {
         state.go2rtcServerUrl = url
+        // Written before the request is answered: an asynchronous write is lost when the system
+        // kills the process right after (the launch intent and the tour read this file on a start).
         synchronized(state.appPrefs) {
-            state.appPrefs.edit { putString("go2rtc_server_url", url) }
+            state.appPrefs.edit(commit = true) { putString("go2rtc_server_url", url) }
         }
     }
 

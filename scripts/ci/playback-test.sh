@@ -1,231 +1,27 @@
 #!/usr/bin/env bash
-# Playback tests for the debug APK on an Android emulator, against a fake go2rtc (P6c, #9).
+# Playback tests for the debug APK on an Android emulator, against a fake go2rtc (P6c and P6d, #9).
 #
 #   playback-test.sh DEBUG_APK
 #
 # The fake go2rtc (scripts/ci/fake-go2rtc/) runs on the host: mediamtx serves generated H.264 over
 # RTSP on port 8554 and a small HTTP server answers /api/streams on port 1984. The emulator
-# reaches the host as 10.0.2.2, a private address, so the app accepts it. The tests use the Media3
-# player, which reads RTSP, and check:
-#   - the emulator reaches the fake go2rtc, and the app lists its streams without the source URLs,
+# reaches the host as 10.0.2.2, a private address, so the app accepts it. The Media3 player reads
+# RTSP; the WebView player reads a WebSocket that the fake go2rtc refuses. Scenarios:
 #   - Media3 plays a camera, reports h264, stops, and the RTSP session closes,
 #   - a tour switches cameras and never holds more than one RTSP session at a time,
-#   - when the camera is unplugged, Media3 retries with the 5 and 10 second backoff, gives up, the
-#     WebView takes over, and the switch is in the log.
+#   - an unplugged camera: Media3 retries with the 5 and 10 second backoff, gives up, the WebView
+#     takes over, and the switch is in the log,
+#   - a launch intent with a camera named 1, and a launch intent while a stream plays,
+#   - POST /api/stop during a tour and during a burn-in blank, burn-in turned off during a blank,
+#   - the WebView page retries with growing delays when go2rtc refuses the stream.
 # The access code is read from the app's own preferences (debug build only).
 set -uo pipefail
 
 APK=${1:?usage: playback-test.sh DEBUG_APK}
-PKG=com.tpn.streamviewer
-BASE=http://127.0.0.1:9090
-GO2RTC=http://10.0.2.2:1984
-HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-export FAKE_GO2RTC_DIR=${FAKE_GO2RTC_DIR:-${RUNNER_TEMP:-/tmp}/fake-go2rtc}
-EVENTS="$FAKE_GO2RTC_DIR/events.log"
-WORK=$(mktemp -d)
-failures=0
-CODE=""
-AUTH=()
-JSON=(-H 'Content-Type: application/json')
+source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
-fake() { bash "$HERE/fake-go2rtc/fake-go2rtc.sh" "$@"; }
-trap 'fake stop > /dev/null 2>&1; rm -rf "$WORK"' EXIT
-
-pass() { echo "ok   $1"; }
-fail() { echo "FAIL $1"; failures=$((failures + 1)); }
-
-expect() { # description wanted got
-    if [ "$2" = "$3" ]; then pass "$1 ($3)"; else fail "$1: wanted $2, got $3"; fi
-}
-
-body_has() { # description extended-regex
-    if grep -Eiq -- "$2" "$WORK/body"; then pass "$1"; else fail "$1: no match for $2"; fi
-}
-
-body_lacks() { # description extended-regex
-    if grep -Eiq -- "$2" "$WORK/body"; then fail "$1: found $2"; else pass "$1"; fi
-}
-
-# Prints the HTTP status. The body goes to $WORK/body.
-http() {
-    curl -s -o "$WORK/body" -w '%{http_code}' --max-time 20 "$@" || true
-}
-
-post_json() { # path body
-    http "${AUTH[@]}" -X POST "${JSON[@]}" -d "$2" "$BASE$1"
-}
-
-# A value from the JSON body of the last request, for example playback.player. Booleans are
-# printed as true and false, null as null, and a missing value as nothing.
-json() {
-    python3 - "$1" "$WORK/body" <<'PY'
-import json
-import sys
-
-try:
-    value = json.load(open(sys.argv[2], encoding="utf-8"))
-    for part in sys.argv[1].split("."):
-        value = value[part]
-    if isinstance(value, bool):
-        print("true" if value else "false")
-    elif value is None:
-        print("null")
-    else:
-        print(value)
-except Exception:
-    print("")
-PY
-}
-
-wait_until() { # seconds command...
-    local end=$((SECONDS + $1))
-    shift
-    while [ "$SECONDS" -lt "$end" ]; do
-        if "$@"; then return 0; fi
-        sleep 2
-    done
-    return 1
-}
-
-status_is() { # json-path wanted
-    http "${AUTH[@]}" "$BASE/api/status" > /dev/null
-    [ "$(json "$1")" = "$2" ]
-}
-
-wait_health() {
-    for _ in $(seq 1 90); do
-        if [ "$(http "$BASE/api/health")" = "200" ]; then return 0; fi
-        sleep 2
-    done
-    return 1
-}
-
-launch() { # extra `am start` arguments
-    adb shell am force-stop "$PKG"
-    sleep 1
-    adb shell am start -n "$PKG/.MainActivity" "$@" > /dev/null
-    wait_health
-}
-
-app_pid() {
-    adb shell pidof "$PKG" 2> /dev/null | tr -d '\r'
-}
-
-read_code() {
-    local xml found
-    for _ in $(seq 1 30); do
-        xml=$(adb shell "run-as $PKG cat shared_prefs/remote_access.xml" 2> /dev/null | tr -d '\r')
-        found=$(sed -n 's/.*name="access_code">\([0-9]\{6\}\)<.*/\1/p' <<< "$xml" | head -n 1)
-        if [ -n "$found" ]; then
-            echo "$found"
-            return 0
-        fi
-        sleep 2
-    done
-    return 1
-}
-
-# ---- the fake go2rtc's event log: one line per RTSP reader event ----
-count_events() { # open|close
-    local n
-    n=$(grep -c " $1 " "$EVENTS" 2> /dev/null)
-    echo "${n:-0}"
-}
-
-events_have() { # text
-    grep -q -- "$1" "$EVENTS" 2> /dev/null
-}
-
-opens_at_least() { # count
-    [ "$(count_events open)" -ge "$1" ]
-}
-
-sessions_balanced() {
-    [ "$(count_events open)" = "$(count_events close)" ]
-}
-
-# The most RTSP sessions that were open at the same time.
-max_open() {
-    sort -n "$EVENTS" 2> /dev/null | awk '$2 == "open" { c++; if (c > m) m = c } $2 == "close" { c-- } END { print m + 0 }'
-}
-
-# Seconds after EPOCH at which the app opened an RTSP connection, one number per attempt
-# (connections less than 3 seconds apart count as one attempt). Read from the mediamtx log.
-rtsp_attempts() { # epoch seconds
-    python3 - "$FAKE_GO2RTC_DIR/mediamtx.log" "$1" <<'PY'
-import sys
-import time
-
-log_path = sys.argv[1]
-start = float(sys.argv[2])
-attempts = []
-for line in open(log_path, encoding="utf-8", errors="replace"):
-    text = line.rstrip()
-    if "[RTSP]" not in text or "[conn " not in text or not text.endswith("opened"):
-        continue
-    try:
-        when = time.mktime(time.strptime(text[:19], "%Y/%m/%d %H:%M:%S"))
-    except ValueError:
-        continue
-    if when < start - 1:
-        continue
-    if attempts and when - attempts[-1] < 3:
-        continue
-    attempts.append(when)
-print(" ".join(str(int(a - start)) for a in attempts))
-PY
-}
-
-device_state() {
-    echo "---- device state ----"
-    adb shell dumpsys power 2> /dev/null | grep -E 'mWakefulness=|Display Power' | head -n 4
-    adb shell dumpsys activity activities 2> /dev/null | grep -E 'topResumedActivity|mResumedActivity' | head -n 3
-    echo "app pid: $(app_pid)"
-    adb logcat -d -b events 2> /dev/null | grep -E 'am_anr|am_proc_died|am_kill|am_destroy_activity' | tail -n 12
-}
-
-diagnostics() {
-    echo "---- logcat (StreamViewer, Media3Player) ----"
-    adb logcat -d -s StreamViewer:V Media3Player:V 2> /dev/null | tail -n 150
-    echo "---- crashes ----"
-    adb logcat -d -b crash 2> /dev/null | tail -n 60
-    device_state
-    fake diagnostics
-}
-
-# Runs one scenario on a fresh start of the app. When the system killed the app process during it
-# (the emulator's Play services can restart and take the app with them), it runs once more.
-scenario() { # name function
-    local name=$1 fn=$2 attempt before pid_before pid_after
-    for attempt in 1 2; do
-        before=$failures
-        echo "---- $name (attempt $attempt) ----"
-        if ! launch; then
-            fail "$name: the app did not start"
-            return 1
-        fi
-        wait_until 40 status_is displayAttached true || echo "note: the screen did not attach"
-        pid_before=$(app_pid)
-        "$fn"
-        fake plug cam1 > /dev/null 2>&1
-        fake plug cam2 > /dev/null 2>&1
-        if [ "$failures" -eq "$before" ]; then
-            return 0
-        fi
-        pid_after=$(app_pid)
-        if [ "$attempt" -eq 1 ] && [ "$pid_before" != "$pid_after" ]; then
-            echo "note: the app process changed ($pid_before to $pid_after) during $name, so the system killed it; running it again"
-            device_state
-            failures=$before
-            continue
-        fi
-        return 1
-    done
-}
-
-play() { # camera
-    post_json /api/config "{\"go2rtcUrl\": \"$GO2RTC\", \"streamName\": \"$1\"}"
-}
+BLANK_ARGS=(--ei debug_burn_in_interval_s 60 --ei debug_burn_in_duration_s 40)
+CAMERAS_WITH_ONE='[{"name":"PlayOne","streamName":"cam1"},{"name":"PlayTwo","streamName":"cam2"},{"name":"1","streamName":"cam2"}]'
 
 # ---- scenario: play one camera with Media3, then stop ----
 scenario_play_stop() {
@@ -306,7 +102,7 @@ scenario_unplugged() {
         fail "Media3 did not start before the unplug"
         return
     fi
-    local t0 t1 waited attempts
+    local t0 t1 waited attempts all_attempts
     t0=$(date +%s)
     fake unplug cam1
     if wait_until 120 status_is playback.player webview; then
@@ -322,8 +118,12 @@ scenario_unplugged() {
     http "${AUTH[@]}" "$BASE/api/logs" > /dev/null
     body_has "the switch is in the log" 'Media3 failed for cam1'
 
-    attempts=$(rtsp_attempts "$t0")
-    echo "RTSP connection attempts, seconds after the unplug: ${attempts:-none}"
+    # The mediamtx log has whole seconds, so a connection that was opened just before the unplug
+    # (a second one from the player's own start) shows up as -1 or 0. A retry is never earlier than
+    # about 5 s after the unplug, so anything under 3 s is not a retry.
+    all_attempts=$(rtsp_attempts "$t0")
+    attempts=$(tr ' ' '\n' <<< "$all_attempts" | awk '$1 != "" && $1 >= 3 { printf "%s ", $1 }' | sed 's/ $//')
+    echo "RTSP connection attempts, seconds after the unplug: ${attempts:-none} (all, including any from before the unplug: ${all_attempts:-none})"
     set -- $attempts
     if [ "$#" -ge 2 ] && [ "$1" -ge 4 ] && [ "$1" -le 30 ] && [ $(($2 - $1)) -ge 9 ]; then
         pass "the retries slowed down (first after $1 s, the next $(($2 - $1)) s later)"
@@ -340,65 +140,199 @@ scenario_unplugged() {
     expect "stop" 200 "$(http "${AUTH[@]}" -X POST "$BASE/api/stop")"
 }
 
-# ---- install and start ----
-adb wait-for-device
-adb forward tcp:9090 tcp:9090
-adb shell input keyevent KEYCODE_WAKEUP || true
-adb shell svc power stayon true || true
-adb shell settings put system screen_off_timeout 2147483647 || true
-adb shell wm dismiss-keyguard || true
-if ! adb install -r -g "$APK" > /dev/null; then
-    echo "FAIL the APK did not install"
-    exit 1
-fi
-adb logcat -c
-if ! fake start; then
-    echo "FAIL the fake go2rtc did not start"
-    fake diagnostics
-    exit 1
-fi
-if ! launch; then
-    echo "FAIL the web server did not answer /api/health"
-    diagnostics
-    exit 1
-fi
-if ! CODE=$(read_code); then
-    echo "FAIL the access code was not found"
-    diagnostics
-    exit 1
-fi
-echo "::add-mask::$CODE"
-AUTH=(-H "X-Access-Code: $CODE")
+# ---- scenario: a cold start with a camera named 1 (a launcher sends the number as an int) ----
+scenario_intent_numeric() {
+    if wait_until 40 status_is streamName cam2; then
+        pass "the camera named 1 started from the intent (stream cam2)"
+    else
+        fail "the camera named 1 did not start from the intent"
+    fi
+    http "${AUTH[@]}" "$BASE/api/status" > /dev/null
+    expect "a stream is playing" true "$(json playing)"
+    if wait_until 60 status_is playback.codec h264; then
+        pass "Media3 decodes it (codec h264)"
+    else
+        fail "Media3 did not report codec h264 within 60 s"
+    fi
+    if adb logcat -d -s StreamViewer:D | grep -q "Intent received with camera_name: 1"; then
+        pass "the numeric extra was read"
+    else
+        fail "the numeric extra was not read"
+    fi
+    expect "stop" 200 "$(http "${AUTH[@]}" -X POST "$BASE/api/stop")"
+}
 
-# ---- setup: the fake go2rtc, two cameras, the Media3 player ----
-echo "---- setup ----"
-wait_until 40 status_is displayAttached true || echo "note: the screen did not attach"
-expect "the emulator reaches the fake go2rtc" 200 "$(post_json /api/discover "{\"serverUrl\": \"$GO2RTC\"}")"
-body_has "discover lists cam1" 'cam1'
-body_has "discover lists cam2" 'cam2'
-body_lacks "discover returns no source URL" 'rtsp://'
-CAMERAS='[{"name":"PlayOne","streamName":"cam1"},{"name":"PlayTwo","streamName":"cam2"}]'
-expect "save the cameras" 200 "$(post_json /api/cameras "$CAMERAS")"
-expect "an unknown player is refused" 400 "$(post_json /api/settings '{"player": "vlc"}')"
-body_has "the error names the player field" 'player'
-expect "choose the Media3 player" 200 "$(post_json /api/settings '{"player": "media3"}')"
-expect "read the settings" 200 "$(http "${AUTH[@]}" "$BASE/api/settings")"
-body_has "the player is media3" '"player": *"media3"'
+# ---- scenario: a launch intent while a stream plays (the activity is singleTask) ----
+scenario_intent_while_playing() {
+    : > "$EVENTS"
+    expect "play cam1" 200 "$(play cam1)"
+    if ! wait_until 60 status_is playback.codec h264; then
+        fail "Media3 did not start before the intent"
+        return
+    fi
+    adb shell am start -n "$PKG/.MainActivity" --es camera_name PlayTwo > /dev/null
+    if wait_until 40 status_is streamName cam2; then
+        pass "an intent while a stream played switched to PlayTwo (stream cam2)"
+    else
+        fail "the intent did not switch the camera"
+    fi
+    if wait_until 40 opens_at_least 2; then
+        pass "the new camera opened an RTSP session"
+    else
+        fail "the new camera never opened an RTSP session"
+    fi
+    expect "the server answers" 200 "$(http "$BASE/api/health")"
+    expect "stop" 200 "$(http "${AUTH[@]}" -X POST "$BASE/api/stop")"
+    if wait_until 20 sessions_balanced; then
+        pass "every RTSP session was closed after stop"
+    else
+        fail "RTSP sessions left open after stop: opened $(count_events open), closed $(count_events close)"
+    fi
+    expect "the most RTSP sessions open at once" 1 "$(max_open)"
+}
+
+# ---- scenario: POST /api/stop during a tour ----
+scenario_stop_during_tour() {
+    : > "$EVENTS"
+    expect "tour start" 200 "$(post_json /api/tour/start '{"duration": 5}')"
+    if wait_until 40 opens_at_least 1; then
+        pass "the tour opened its first camera"
+    else
+        fail "the tour opened no camera"
+    fi
+    expect "stop during the tour" 200 "$(http "${AUTH[@]}" -X POST "$BASE/api/stop")"
+    if wait_until 20 status_is tourActive false; then
+        pass "the tour is over in /api/status"
+    else
+        fail "/api/status still says a tour is active"
+    fi
+    http "${AUTH[@]}" "$BASE/api/tour/status" > /dev/null
+    expect "the tour is not active" false "$(json active)"
+    if wait_until 20 sessions_balanced; then
+        pass "every RTSP session was closed"
+    else
+        fail "RTSP sessions left open: opened $(count_events open), closed $(count_events close)"
+    fi
+    local opened
+    opened=$(count_events open)
+    sleep 12
+    expect "no camera opened after the stop, so the tour did not resume" "$opened" "$(count_events open)"
+    http "${AUTH[@]}" "$BASE/api/status" > /dev/null
+    expect "nothing is playing" false "$(json playing)"
+}
+
+# ---- scenario: POST /api/stop during a burn-in blank ----
+scenario_stop_during_blank() {
+    : > "$EVENTS"
+    expect "burn-in is on" 200 "$(post_json /api/burn-in/toggle '{"enabled": true}')"
+    expect "play cam1" 200 "$(play cam1)"
+    if ! wait_until 40 status_is playback.codec h264; then
+        fail "Media3 did not start before the blank"
+        return
+    fi
+    if ! wait_log "Burn-in protection: Screen blanked" 90; then
+        fail "the screen did not blank within 90 s"
+        return
+    fi
+    pass "the screen blanked while a stream played"
+    expect "stop during the blank" 200 "$(http "${AUTH[@]}" -X POST "$BASE/api/stop")"
+    http "${AUTH[@]}" "$BASE/api/status" > /dev/null
+    expect "nothing is playing" false "$(json playing)"
+    if wait_log "Burn-in protection: Display restored" 60; then
+        pass "the blank ended"
+    else
+        fail "the blank did not end within 60 s"
+    fi
+    local opened
+    opened=$(count_events open)
+    sleep 6
+    http "${AUTH[@]}" "$BASE/api/status" > /dev/null
+    expect "the stream did not come back after the blank" false "$(json playing)"
+    expect "no camera opened after the blank" "$opened" "$(count_events open)"
+    expect "the server answers" 200 "$(http "$BASE/api/health")"
+}
+
+# ---- scenario: burn-in turned off during a blank brings the picture back at once ----
+scenario_toggle_during_blank() {
+    : > "$EVENTS"
+    expect "burn-in is on" 200 "$(post_json /api/burn-in/toggle '{"enabled": true}')"
+    expect "play cam1" 200 "$(play cam1)"
+    if ! wait_until 40 status_is playback.codec h264; then
+        fail "Media3 did not start before the blank"
+        return
+    fi
+    if ! wait_log "Burn-in protection: Screen blanked" 90; then
+        fail "the screen did not blank within 90 s"
+        return
+    fi
+    pass "the screen blanked while a stream played"
+    local t0=$SECONDS
+    expect "turn burn-in off during the blank" 200 "$(post_json /api/burn-in/toggle '{"enabled": false}')"
+    if wait_log "Burn-in protection: Display restored" 20; then
+        pass "the display came back $((SECONDS - t0)) s after burn-in was turned off (the blank lasts 40 s)"
+    else
+        fail "the display did not come back within 20 s of turning burn-in off"
+    fi
+    http "${AUTH[@]}" "$BASE/api/burn-in/status" > /dev/null
+    body_has "burn-in is reported as off" '"enabled": *false'
+    if wait_until 60 status_is playback.codec h264; then
+        pass "the stream came back after the blank"
+    else
+        fail "the stream did not come back within 60 s"
+    fi
+    expect "stop" 200 "$(http "${AUTH[@]}" -X POST "$BASE/api/stop")"
+    expect "burn-in is on again" 200 "$(post_json /api/burn-in/toggle '{"enabled": true}')"
+}
+
+# ---- scenario: the WebView page backs off when go2rtc refuses the stream ----
+webview_backoff_checks() {
+    local t0 t1 times gaps
+    t0=$(date +%s)
+    expect "play cam1 with the WebView" 200 "$(play cam1)"
+    if ! wait_until 120 ws_count_at_least "$t0" 4; then
+        fail "fewer than 4 stream socket requests in 120 s: $(ws_requests "$t0" | tr '\n' ' ')"
+        return
+    fi
+    times=$(ws_requests "$t0")
+    gaps=$(awk 'NR > 1 { printf "%d ", $1 - p + 0.5 } { p = $1 }' <<< "$times")
+    echo "stream socket requests (epoch seconds): $(tr '\n' ' ' <<< "$times")"
+    echo "gaps between them (seconds): $gaps"
+    set -- $gaps
+    if [ "$#" -ge 3 ] && [ "$1" -ge 4 ] && [ $(($2 - $1)) -ge 3 ] && [ $(($3 - $2)) -ge 6 ]; then
+        pass "the page's retries slowed down (gaps $1, $2 and $3 s)"
+    else
+        fail "the page's retries did not slow down: $gaps"
+    fi
+    expect "stop" 200 "$(http "${AUTH[@]}" -X POST "$BASE/api/stop")"
+    t1=$(date +%s)
+    sleep 12
+    if [ -z "$(ws_requests "$((t1 + 2))")" ]; then
+        pass "the page made no more requests after the stop"
+    else
+        fail "the page kept asking go2rtc after the stop: $(ws_requests "$((t1 + 2))" | tr '\n' ' ')"
+    fi
+}
+
+scenario_webview_backoff() {
+    expect "choose the WebView player" 200 "$(post_json /api/settings '{"player": "webview"}')"
+    webview_backoff_checks
+    expect "choose the Media3 player again" 200 "$(post_json /api/settings '{"player": "media3"}')"
+}
+
+prepare_app "$APK"
 
 scenario "play and stop" scenario_play_stop
 scenario "tour" scenario_tour
 scenario "unplugged camera" scenario_unplugged
 
-# ---- crashes ----
-if adb logcat -d -b crash | grep -q "Process: $PKG"; then
-    fail "the app crashed during the test"
-else
-    pass "no crash"
-fi
+expect "save the cameras with one named 1" 200 "$(post_json /api/cameras "$CAMERAS_WITH_ONE")"
+scenario "launch intent with a numeric camera name" scenario_intent_numeric --ei camera_name 1
+expect "save the two cameras again" 200 "$(post_json /api/cameras "$CAMERAS")"
 
-if [ "$failures" -ne 0 ]; then
-    echo "$failures playback check(s) failed"
-    diagnostics
-    exit 1
-fi
-echo "All playback checks passed"
+scenario "launch intent while a stream plays" scenario_intent_while_playing
+scenario "stop during a tour" scenario_stop_during_tour
+scenario "stop during a burn-in blank" scenario_stop_during_blank "${BLANK_ARGS[@]}"
+scenario "burn-in turned off during a blank" scenario_toggle_during_blank "${BLANK_ARGS[@]}"
+scenario "WebView retries with growing delays" scenario_webview_backoff
+
+finish playback

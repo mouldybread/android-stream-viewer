@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""A tiny stand-in for the go2rtc HTTP API, for the emulator playback tests (P6, #9).
+"""A tiny stand-in for the go2rtc HTTP API, for the emulator tests (P6, #9).
 
     api.py PORT REQUEST_LOG [STREAM_NAME ...]
 
-GET /api/streams answers like go2rtc: an object whose keys are the stream names. Every request
-line is appended to REQUEST_LOG. Every other path is a 404, so the WebView stream page finds no
-stream, which is fine: the tests only need the app to ask.
+GET /api/streams answers like go2rtc: an object whose keys are the stream names. Every request is
+appended to REQUEST_LOG as "<epoch seconds> <method> <path>". Every other path is a 404, so the
+WebView stream page finds no stream and keeps retrying, which is what the tests count.
 """
 import json
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1])
@@ -22,7 +23,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         with open(REQUEST_LOG, "a", encoding="utf-8") as out:
-            out.write("%s %s\n" % (self.command, self.path))
+            out.write("%.3f %s %s\n" % (time.time(), self.command, self.path))
 
     def _send(self, status, body, content_type):
         data = body.encode("utf-8")

@@ -1,7 +1,9 @@
 package com.tpn.streamviewer.launch
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DebugExtrasTest {
@@ -37,5 +39,17 @@ class DebugExtrasTest {
         assertNull(DebugExtras.parseBurnInTimings(10, 10))
         assertNull(DebugExtras.parseBurnInTimings(10, 20))
         assertEquals(DebugExtras.BurnInTimings(10, 9), DebugExtras.parseBurnInTimings(10, 9))
+    }
+
+    @Test
+    fun onlyTrueAsksForTheKill() {
+        assertTrue(DebugExtras.parseKillRequest(true))
+        assertTrue(DebugExtras.parseKillRequest("true"))
+        assertTrue(DebugExtras.parseKillRequest(" TRUE "))
+        assertFalse(DebugExtras.parseKillRequest(false))
+        assertFalse(DebugExtras.parseKillRequest("false"))
+        assertFalse(DebugExtras.parseKillRequest("1"))
+        assertFalse(DebugExtras.parseKillRequest(1))
+        assertFalse(DebugExtras.parseKillRequest(null))
     }
 }

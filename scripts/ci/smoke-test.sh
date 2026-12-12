@@ -95,6 +95,40 @@ diagnostics() {
     device_state
 }
 
+# A launch with a camera_name extra and its two checks. The emulator's Play services can restart in
+# the first minutes, and the system then kills the app process because it holds a provider
+# connection to them. When the process changed during the checks, they run again (up to 3 times).
+intent_launch_checks() { # camera log-level log-text server-description report-description
+    local camera=$1 level=$2 text=$3 server_desc=$4 report_desc=$5 attempt before after start
+    for attempt in 1 2 3; do
+        start=$failures
+        adb logcat -c
+        if ! launch --es camera_name "$camera"; then
+            fail "the app did not start with the camera_name $camera"
+            return
+        fi
+        before=$(app_pid)
+        sleep 3
+        expect "$server_desc" 200 "$(http "$BASE/api/health")"
+        if adb logcat -d -s "StreamViewer:$level" | grep -q "$text"; then
+            pass "$report_desc"
+        else
+            fail "$report_desc: not in the log"
+        fi
+        after=$(app_pid)
+        if [ "$failures" -eq "$start" ]; then
+            return
+        fi
+        if [ "$attempt" -lt 3 ] && [ "$before" != "$after" ]; then
+            echo "note: the app process changed ($before to $after) in attempt $attempt, so the system killed it; running it again"
+            device_state
+            failures=$start
+            continue
+        fi
+        return
+    done
+}
+
 # ---- install and start ----
 adb wait-for-device
 adb forward tcp:9090 tcp:9090
@@ -169,29 +203,10 @@ expect "burn-in status" 200 "$(http "${AUTH[@]}" "$BASE/api/burn-in/status")"
 body_has "burn-in is every 120 minutes in the API" '"intervalMinutes": *120'
 
 # ---- launch intents ----
-adb logcat -c
-if launch --es camera_name smokeone; then
-    sleep 3
-    expect "the server answers after a camera_name launch" 200 "$(http "$BASE/api/health")"
-    if adb logcat -d -s StreamViewer:D | grep -q "Intent received with camera_name: smokeone"; then
-        pass "the camera_name extra was read"
-    else
-        fail "the camera_name extra was not read"
-    fi
-else
-    fail "the app did not start with a camera_name extra"
-fi
-if launch --es camera_name nosuchcamera; then
-    sleep 3
-    expect "the server answers after an unknown camera_name" 200 "$(http "$BASE/api/health")"
-    if adb logcat -d -s StreamViewer:W | grep -q "Camera not found: nosuchcamera"; then
-        pass "an unknown camera is reported, not played"
-    else
-        fail "an unknown camera was not reported"
-    fi
-else
-    fail "the app did not start with an unknown camera_name"
-fi
+intent_launch_checks smokeone D "Intent received with camera_name: smokeone" \
+    "the server answers after a camera_name launch" "the camera_name extra was read"
+intent_launch_checks nosuchcamera W "Camera not found: nosuchcamera" \
+    "the server answers after an unknown camera_name" "an unknown camera is reported, not played"
 
 # ---- burn-in with the debug timing extras ----
 # The emulator's Play services can restart in the first minutes, and the system then kills the

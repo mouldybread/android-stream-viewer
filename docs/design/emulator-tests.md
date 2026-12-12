@@ -1,10 +1,16 @@
 # Emulator tests
 
-The `emulator` job in `.github/workflows/pr.yml` installs the debug APK on an Android TV emulator (API 29 and API 34, `android-tv`, x86, KVM) and runs `scripts/ci/run-emulator-tests.sh`. That script runs two test scripts one after the other and fails if either one fails, so a red smoke test does not hide the playback tests. `PR gate` needs both API levels.
+The `emulator` job in `.github/workflows/pr.yml` installs the debug APK on an Android TV emulator (API 29 and API 34, `android-tv`, x86, KVM) and runs `scripts/ci/run-emulator-tests.sh`. That script runs three test scripts one after the other and fails if any of them fails, so one red script does not hide the others. `PR gate` needs both API levels.
+
+| Script | Needs | Covers |
+|---|---|---|
+| `smoke-test.sh` | the emulator | the service, the request guard, routes, launch intents, a burn-in blank, the lockout |
+| `playback-test.sh` | the emulator and the fake go2rtc | Media3, tours, an unplugged camera, launch intents, stop during a tour or a blank, the WebView retries |
+| `lifecycle-test.sh` | the emulator and the fake go2rtc | notifications denied, a busy port 9090, force-stop, a killed process, a queued command, a reboot |
+
+`playback-test.sh` and `lifecycle-test.sh` share `scripts/ci/lib/common.sh`. `smoke-test.sh` keeps its own copy of the small helpers because it needs no fake go2rtc.
 
 ## Smoke test
-
-`scripts/ci/smoke-test.sh` needs no go2rtc.
 
 - The service starts, the server answers `GET /api/health`, and the access code exists.
 - The request guard on a real Android: no code is 401, a forwarded address grants nothing, an unknown `Host` is 403, `PUT` is 405, a foreign `Origin` on a `POST` is 403, a declared body over 64 KiB is 413.
@@ -15,28 +21,42 @@ The `emulator` job in `.github/workflows/pr.yml` installs the debug APK on an An
 - After five wrong codes the address is locked (429 with `Retry-After`). This runs last.
 - No crash was logged for the app.
 
-## Playback tests with a fake go2rtc
+## The fake go2rtc
 
-`scripts/ci/playback-test.sh` runs against a fake go2rtc on the runner (`scripts/ci/fake-go2rtc/`):
+`scripts/ci/fake-go2rtc/` runs on the runner:
 
 - **mediamtx** serves RTSP on port 8554, which is where the Media3 player reads. One ffmpeg per camera (`cam1`, `cam2`) publishes a generated H.264 picture (640x360, 15 fps, baseline profile).
-- **`api.py`** answers `GET /api/streams` on port 1984 like go2rtc does. Every other path is a 404.
+- **`api.py`** answers `GET /api/streams` on port 1984 like go2rtc does and logs every request with a timestamp. Every other path is a 404, so the WebView stream page finds no stream and retries.
 - **`hook.sh`** is run by mediamtx when a client starts or stops reading, and writes `<epoch seconds> open|close <camera>` to an event log. That is how the tests count RTSP sessions.
 - The emulator reaches the runner as `10.0.2.2`. It is a private address, so the app accepts it as the go2rtc address.
 
-The checks:
-
-- `POST /api/discover` with the fake address answers 200, lists `cam1` and `cam2`, and returns no source URL.
-- An unknown `player` value is 400 and names the field; `media3` is saved.
-- Media3 plays `cam1`: `/api/status` reports `playback.codec` `h264`, the saved and the used player are `media3`, the fake server sees a reader, and after `POST /api/stop` the RTSP session closes and nothing is playing.
-- A tour with a 5 second interval moves from one camera to the next and comes back. The event log never shows more than one open RTSP session, so the old stream is closed before the next one opens, and every session is closed after stop.
-- With the camera unplugged (its publisher stopped) while Media3 plays, the app tries RTSP again after about 5 seconds and again 10 seconds later, then gives up. `/api/status` then reports the WebView as the player in use (`playback.player`) while the saved `player` stays `media3`, `/api/logs` has `Media3 failed for cam1`, and no more RTSP connections follow. The attempts are read from the mediamtx log.
+## Playback tests
 
 Each scenario starts the app fresh. If the system killed the app process during a scenario, the scenario runs once more and the log says so.
 
+- `POST /api/discover` with the fake address answers 200, lists `cam1` and `cam2`, and returns no source URL. An unknown `player` value is 400 and names the field; `media3` is saved.
+- **Play and stop:** `/api/status` reports `playback.codec` `h264`, the saved and the used player are `media3`, the fake server sees a reader, and after `POST /api/stop` the RTSP session closes and nothing is playing.
+- **Tour:** a tour with a 5 second interval moves from one camera to the next and comes back. The event log never shows more than one open RTSP session, so the old stream is closed before the next one opens, and every session is closed after stop.
+- **Unplugged camera:** with the publisher stopped while Media3 plays, the app tries RTSP again after about 5 seconds and again 10 seconds later, then gives up. `/api/status` then reports the WebView as the player in use (`playback.player`) while the saved `player` stays `media3`, `/api/logs` has `Media3 failed for cam1`, and no more RTSP connections follow.
+- **Launch intents:** a cold start with `--ei camera_name 1` plays the camera named `1`. An intent with `--es camera_name PlayTwo` while `cam1` plays switches to it, and never more than one RTSP session is open.
+- **Stop during a tour:** `POST /api/stop` ends the tour, closes the session, and the tour does not resume.
+- **Stop during a burn-in blank:** the stream does not come back after the blank, and no camera opens.
+- **Burn-in turned off during a blank:** the display comes back within seconds, not after the 40 second blank, and the stream plays again.
+- **WebView retries:** with the player set to `webview` and go2rtc refusing the stream socket, the page asks again after 5, 10 and 20 seconds (the gaps grow), and stops asking after `POST /api/stop`.
+
+## Lifecycle tests
+
+These run the service without a screen.
+
+- **Notifications denied** (API 33 and later, so only the API 34 run): after `pm revoke POST_NOTIFICATIONS` the server answers and the service runs. API 29 has no such permission and skips the check.
+- **Port 9090 held by another program** (`nc` on the emulator): the app does not answer while the port is held, and once the port is free the server comes back through its retries (5, 10, 20, 40 and 80 seconds).
+- **Force-stop:** the server stays down until the app is started again.
+- **The process is killed** (`run-as kill -9`): the service is `START_STICKY`, so Android restarts it without a screen. This is the current behaviour; the first notes in #9 assumed the service would not return. `displayAttached` is false, a play command answers 202 with `queued: true`, and it runs when the screen opens.
+- **Reboot with the screen never opened:** after `adb reboot` the boot receiver starts the service, the server answers, and a play command is queued and runs when the screen opens. Then the process is killed again, and a launch intent with `--es camera_name PlayTwo` opens the screen of the screenless service and plays the camera, as a launcher or an automation would send it. This runs last because it is the slowest.
+
 ## What they do not check
 
-The emulator decodes in software and is not a TV. Latency, dropped frames, memory and the decoder problems of the 4K Chromecast with Google TV stay in the on-device release gate in #9. Nothing here covers Android 11 to 13. The WebView path is not checked against a real stream page: the fake go2rtc has no WebSocket, so the WebView only shows that it was asked.
+The emulator decodes in software and is not a TV. Latency, dropped frames, memory and the decoder problems of the 4K Chromecast with Google TV stay in the on-device release gate in #9. Another app that starts the activity from the background is limited by Android for that app; that is not this app's behaviour, so nothing here checks it. Nothing here covers Android 11 to 13. The WebView path is not checked against a real stream page: the fake go2rtc has no WebSocket, so the WebView shows that it was asked and how it backs off.
 
 The fake servers pin mediamtx `v1.22.1` and its SHA-256 in `pr.yml`. Dependabot does not see them; change both together.
 
@@ -60,12 +80,13 @@ With an emulator running and the debug APK built (`.\gradlew.bat :app:assembleDe
 bash scripts/ci/smoke-test.sh app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The playback tests also need `mediamtx` (or `MEDIAMTX_BIN`), `ffmpeg` with libx264 and `python3` on the machine that runs the emulator, and ports 1984 and 8554 free:
+The playback and lifecycle tests also need `mediamtx` (or `MEDIAMTX_BIN`), `ffmpeg` with libx264 and `python3` on the machine that runs the emulator, and ports 1984 and 8554 free. The lifecycle tests reboot the emulator:
 
 ```bash
 bash scripts/ci/playback-test.sh app/build/outputs/apk/debug/app-debug.apk
+bash scripts/ci/lifecycle-test.sh app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ## Candidates for later
 
-The P2 and P3 items in #9 that these scripts do not cover yet: the reload requests with growing intervals while go2rtc is unplugged on the WebView path, a busy port 9090, and a reboot with the screen never opened. Not planned: a per-camera `player` override test (dropped from #9).
+Android 11 to 13 in the matrix, and a per-camera `player` override test (dropped from #9, not planned).

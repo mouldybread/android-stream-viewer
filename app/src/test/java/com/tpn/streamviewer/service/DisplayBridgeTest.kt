@@ -31,6 +31,10 @@ class DisplayBridgeTest {
         override fun setBurnIn(enabled: Boolean) {
             calls.add("burnIn $enabled")
         }
+
+        override fun publishState() {
+            calls.add("publish")
+        }
     }
 
     private fun camera(name: String) =
@@ -119,5 +123,19 @@ class DisplayBridgeTest {
         bridge.attach(display)
         bridge.setBurnIn(false)
         assertEquals(listOf("burnIn false"), display.calls)
+    }
+
+    @Test
+    fun aStartedServerAsksOnlyAnAttachedScreenToPublishWhatPlays() {
+        val bridge = DisplayBridge()
+        bridge.serverStarted()
+        val display = FakeDisplay()
+        bridge.attach(display)
+        assertTrue(display.calls.isEmpty())
+        bridge.serverStarted()
+        assertEquals(listOf("publish"), display.calls)
+        bridge.detach(display)
+        bridge.serverStarted()
+        assertEquals(listOf("publish"), display.calls)
     }
 }
