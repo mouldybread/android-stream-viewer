@@ -117,7 +117,6 @@ h1 + .section { margin-top: 24px; }
 .subtitle { text-align: center; color: var(--muted); margin-bottom: 30px; font-size: 14px; }
 .section { background: var(--surface); padding: 20px; border-radius: 8px; margin-bottom: 20px; box-shadow: 0 2px 8px var(--shadow); }
 .section h2 { color: var(--accent); margin-bottom: 15px; font-size: 18px; }
-.title-inline { display: inline; }
 .discover-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 15px; }
 .discover-head h2 { margin: 0; }
 .discover-head label { color: var(--muted); font-size: 14px; font-weight: 500; }
@@ -199,9 +198,13 @@ button.drag-handle:active { cursor: grabbing; transform: none; }
 .hint-top { margin-top: 10px; }
 #burn-in-status { margin-top: 10px; color: var(--ok); font-size: 13px; }
 #burn-in-status.warn { color: var(--warn); }
-.header-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px; }
+.header-row { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 15px; flex-wrap: wrap; gap: 10px; }
 .header-row h2 { margin: 0; }
+.list-title { display: flex; align-items: flex-end; gap: 8px; }
+.list-icon { font-size: 18px; line-height: 1; }
+.list-title h2 { line-height: 1; }
 .info-badge { display: inline-block; background: var(--btn); color: var(--btn-text); padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: bold; margin-left: 10px; }
+.list-title .info-badge { margin-left: 0; }
 .empty-state { text-align: center; color: var(--muted); padding: 40px 20px; }
 .empty-state-icon { font-size: 48px; margin-bottom: 10px; opacity: 0.7; }
 .empty-hint { font-size: 12px; margin-top: 10px; }
