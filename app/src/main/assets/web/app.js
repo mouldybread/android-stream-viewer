@@ -192,18 +192,22 @@
         }
     }
 
+    // One tile per number: a small label over the value. The tiles share a <dl>, one <div> each.
     function renderMetrics(playback) {
         var list = byId('metrics');
         while (list.firstChild) {
             list.removeChild(list.firstChild);
         }
         SV.formatPlayback(playback).forEach(function (row) {
+            var tile = document.createElement('div');
+            tile.className = 'metric';
             var term = document.createElement('dt');
             term.textContent = row.label;
             var value = document.createElement('dd');
             value.textContent = row.value;
-            list.appendChild(term);
-            list.appendChild(value);
+            tile.appendChild(term);
+            tile.appendChild(value);
+            list.appendChild(tile);
         });
     }
 
@@ -225,11 +229,11 @@
 
         var now = byId('now-playing');
         if (status.displayAttached === false) {
-            now.textContent = 'The Stream Viewer screen is not open on the device';
+            now.textContent = 'Screen not open on the device';
         } else if (status.playing && status.streamName) {
-            now.textContent = 'Showing: ' + status.streamName + ' (' + (status.protocol || '?') + ')';
+            now.textContent = status.streamName + ' (' + (status.protocol || '?') + ')';
         } else {
-            now.textContent = 'Nothing is playing';
+            now.textContent = 'Nothing playing';
         }
 
         // Do not change a control the user is working with.
@@ -243,6 +247,7 @@
             ? 'In use now: ' + inUse + ' (the saved player failed for this camera)'
             : '';
         renderMetrics(status.playback);
+        setHidden(byId('metrics'), shown === null);
     }
 
     // The tour shows in the status bar only while it runs; with no tour the item is empty and hidden.

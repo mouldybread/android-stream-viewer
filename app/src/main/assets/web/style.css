@@ -211,9 +211,14 @@ button.drag-handle:active { cursor: grabbing; transform: none; }
 .empty-state-icon { font-size: 48px; margin-bottom: 10px; opacity: 0.7; }
 .empty-hint { font-size: 12px; margin-top: 10px; }
 input[type="checkbox"] { cursor: pointer; }
-.metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 16px; margin-top: 10px; }
-.metrics dt { color: var(--muted); font-size: 12px; }
-.metrics dd { font-size: 15px; font-weight: 500; margin: 0 0 6px; }
+.tile-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.tile, .metric { background: var(--surface-alt); border: 1px solid var(--border); border-radius: 5px; padding: 8px 10px; min-width: 0; }
+.tile-label, .metric dt { display: block; margin-bottom: 4px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.tile-value, .metric dd { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.tile select { width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--text); font-size: 14px; }
+.tile select:focus { border-color: var(--accent); }
+.tile-row + .hint { margin-top: 10px; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; margin-top: 10px; }
 .modal { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: var(--overlay); z-index: 1200; padding: 20px; overflow-y: auto; }
 .modal.open { display: block; }
 .modal-card { max-width: 500px; margin: 50px auto; background: var(--surface); padding: 30px; border-radius: 8px; box-shadow: 0 4px 20px var(--shadow); }

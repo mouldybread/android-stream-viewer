@@ -77,23 +77,26 @@
 
     <div class="section">
         <h2>🎞️ Playback</h2>
-        <div class="hint" id="now-playing">Nothing is playing</div>
-        <div class="form-group hint-top">
-            <label for="player-select">Player</label>
-            <select id="player-select">
-                <option value="webview">WebView (default)</option>
-                <option value="media3">Media3 (RTSP, experimental)</option>
-            </select>
-        </div>
-        <div class="form-group">
-            <label class="check-label" for="low-power-toggle">
+        <div class="tile-row">
+            <div class="tile">
+                <span class="tile-label">Now playing</span>
+                <div class="tile-value" id="now-playing">Nothing playing</div>
+            </div>
+            <div class="tile">
+                <label class="tile-label" for="player-select">Player</label>
+                <select id="player-select">
+                    <option value="webview">WebView (default)</option>
+                    <option value="media3">Media3 (RTSP, experimental)</option>
+                </select>
+            </div>
+            <label class="tile check-label" for="low-power-toggle">
                 <input type="checkbox" id="low-power-toggle">
                 <span>Low-power mode</span>
             </label>
         </div>
         <div class="hint">💡 A change applies to the next camera that starts. Media3 needs go2rtc's RTSP port (8554) to be reachable from the device.</div>
         <div class="hint" id="player-note"></div>
-        <dl class="metrics" id="metrics"></dl>
+        <dl class="metrics hidden" id="metrics"></dl>
     </div>
 
     <div class="section">
