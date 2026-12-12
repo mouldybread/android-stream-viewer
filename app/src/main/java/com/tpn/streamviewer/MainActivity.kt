@@ -32,6 +32,7 @@ import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import com.tpn.streamviewer.burnin.BurnInController
 import com.tpn.streamviewer.data.CameraStore
+import com.tpn.streamviewer.launch.DebugExtras
 import com.tpn.streamviewer.launch.LaunchIntentHandler
 import com.tpn.streamviewer.player.NativePlayback
 import com.tpn.streamviewer.player.PlaceholderScreen
@@ -210,6 +211,7 @@ class MainActivity : AppCompatActivity() {
             // the same intent again, so it is skipped then; a new intent arrives in onNewIntent.
             if (savedInstanceState == null) {
                 launchIntentHandler.handleIntent(intent)
+                applyDebugExtras(intent)
             }
 
             val delay = if (isFirstRun) 2000L else 1000L
@@ -253,6 +255,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Test-only launch extras. A release build ignores them (see DebugExtras). */
+    private fun applyDebugExtras(intent: Intent?) {
+        DebugExtras.burnInTimings(intent)?.let {
+            burnIn.overrideTimingsForDebug(it.intervalSeconds, it.durationSeconds)
+        }
+    }
+
     /** Android 13 and later hide the service notification until this is granted. The server still runs. */
     private fun requestNotificationPermission() {
         if (Build.VERSION.SDK_INT < 33) return
@@ -282,6 +291,7 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         launchIntentHandler.handleIntent(intent)
+        applyDebugExtras(intent)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

@@ -8,6 +8,7 @@ import android.util.Log
 import android.webkit.WebView
 import androidx.core.content.edit
 import com.tpn.streamviewer.AndroidWebServer
+import com.tpn.streamviewer.BuildConfig
 import com.tpn.streamviewer.player.PlaceholderScreen
 import com.tpn.streamviewer.player.PlayerController
 import com.tpn.streamviewer.player.PlayerState
@@ -30,8 +31,8 @@ class BurnInController(
 
     private var burnInProtectionEnabled = true
     private val burnInHandler = Handler(Looper.getMainLooper())
-    private val burnInInterval = INTERVAL_MINUTES * 60 * 1000L
-    private val burnInDuration = DURATION_SECONDS * 1000L
+    private var burnInInterval = INTERVAL_MINUTES * 60 * 1000L
+    private var burnInDuration = DURATION_SECONDS * 1000L
     private var scheduleRunnable: Runnable? = null
     private var restoreRunnable: Runnable? = null
 
@@ -50,8 +51,21 @@ class BurnInController(
             return
         }
 
-        Log.d(tag, "Burn-in protection enabled: 1 min blank every 2 hours")
+        Log.d(tag, "Burn-in protection enabled: ${burnInDuration / 1000} s blank every ${burnInInterval / 1000} s")
         scheduleBurnInProtection()
+    }
+
+    /**
+     * For tests only: shortens the interval and the blank so an emulator test can see a whole blank
+     * in seconds. A release build ignores it. Only a launch intent extra reaches it (see
+     * DebugExtras), never a web route. It restarts the schedule with the new timings.
+     */
+    fun overrideTimingsForDebug(intervalSeconds: Long, durationSeconds: Long) {
+        if (!BuildConfig.DEBUG) return
+        burnInInterval = intervalSeconds * 1000L
+        burnInDuration = durationSeconds * 1000L
+        Log.d(tag, "Burn-in timings overridden for a test: $durationSeconds s every $intervalSeconds s")
+        startBurnInProtection()
     }
 
     /** Replaces any pending schedule, so enabling twice never starts a second chain. */
