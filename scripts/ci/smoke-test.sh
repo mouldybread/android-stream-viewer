@@ -50,6 +50,10 @@ launch() { # extra `am start` arguments
     wait_health
 }
 
+app_pid() {
+    adb shell pidof "$PKG" 2> /dev/null | tr -d '\r'
+}
+
 read_code() {
     local xml found
     for _ in $(seq 1 30); do
@@ -79,7 +83,7 @@ device_state() {
     echo "---- device state ----"
     adb shell dumpsys power 2> /dev/null | grep -E 'mWakefulness=|Display Power' | head -n 4
     adb shell dumpsys activity activities 2> /dev/null | grep -E 'topResumedActivity|mResumedActivity' | head -n 3
-    echo "app pid: $(adb shell pidof "$PKG" 2> /dev/null | tr -d '\r')"
+    echo "app pid: $(app_pid)"
     adb logcat -d -b events 2> /dev/null | grep -E 'am_anr|am_proc_died|am_kill|am_destroy_activity' | tail -n 12
 }
 
@@ -190,22 +194,39 @@ else
 fi
 
 # ---- burn-in with the debug timing extras ----
-if launch --ei debug_burn_in_interval_s 15 --ei debug_burn_in_duration_s 5; then
-    if wait_log "Burn-in protection: Screen blanked" 60; then
-        pass "the screen blanked"
-        if wait_log "Burn-in protection: Display restored" 30; then
-            pass "the display was restored"
-        else
-            fail "the display was not restored"
-            device_state
-        fi
+# The emulator's Play services can restart in the first minutes, and the system then kills the
+# app process because it holds a provider connection to them. The burn-in timers live in the
+# activity, so a killed process cannot blank. When the process changed, launch again (up to 3 times).
+blanked=0
+for attempt in 1 2 3; do
+    if ! launch --ei debug_burn_in_interval_s 15 --ei debug_burn_in_duration_s 5; then
+        fail "the app did not start with the burn-in extras"
+        break
+    fi
+    before=$(app_pid)
+    if wait_log "Burn-in protection: Screen blanked" 40; then
+        blanked=1
+        break
+    fi
+    after=$(app_pid)
+    if [ "$before" = "$after" ]; then
+        break
+    fi
+    echo "note: the app process changed ($before to $after) in attempt $attempt, so the system killed it"
+    device_state
+done
+if [ "$blanked" -eq 1 ]; then
+    pass "the screen blanked"
+    if wait_log "Burn-in protection: Display restored" 30; then
+        pass "the display was restored"
     else
-        fail "the screen did not blank"
+        fail "the display was not restored"
         device_state
     fi
     expect "the server answers after a blank" 200 "$(http "$BASE/api/health")"
 else
-    fail "the app did not start with the burn-in extras"
+    fail "the screen did not blank"
+    device_state
 fi
 
 # ---- lockout (last: it locks the address for a minute) ----
