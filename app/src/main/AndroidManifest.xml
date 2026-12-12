@@ -74,5 +74,23 @@
         <receiver
             android:name=".service.WatchdogReceiver"
             android:exported="false"/>
+
+        <!--
+            AndroidX emoji2 (pulled in by AppCompat) starts an initializer that loads an emoji font
+            from the Google Play services fonts provider. That gives this app a provider connection to
+            Play services, and when Play services restarts, Android kills this app too (seen on the
+            emulator: "depends on provider com.google.android.gms.fonts.provider.FontsProvider in
+            dying proc"). The app shows its pages in a WebView and draws no emoji text of its own,
+            so the initializer is removed. Other initializers stay.
+        -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+                tools:node="remove"/>
+        </provider>
     </application>
 </manifest>
