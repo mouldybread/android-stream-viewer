@@ -1,6 +1,5 @@
 package com.tpn.streamviewer.launch
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Process
@@ -78,14 +77,15 @@ object DebugExtras {
     }
 
     /**
-     * Kills this process, the way the system does when it needs the memory. The screen is finished
-     * first so Android does not open it again. The foreground service is sticky, so Android starts
-     * it again without a screen. Does nothing in a release build.
+     * Kills this process with SIGKILL, the same as `kill -9` from outside. The screen and its task
+     * are left alone on purpose: removing the task is what a swipe from the recent apps does, and
+     * the test must see what the system does after a plain kill. The foreground service is sticky,
+     * so Android starts it again without a screen. Does nothing in a release build.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun killOwnProcess(context: Context) {
         if (!BuildConfig.DEBUG) return
         Log.w("StreamViewer", "Debug launch extra: killing the app process")
-        (context as? Activity)?.finishAndRemoveTask()
         Process.killProcess(Process.myPid())
     }
 }

@@ -234,12 +234,14 @@ media3_log() {
     adb logcat -d -s Media3Player:V ExoPlayerImplInternal:V RtspClient:V RtspMediaPeriod:V 2> /dev/null
 }
 
-# What the app saved as the go2rtc address, and what the server log says about it.
+# What the app saved: the files in shared_prefs, the whole app_prefs.xml (the go2rtc address is
+# one key in it), and what the server log says about the saved address.
 prefs_dump() {
-    echo "---- saved go2rtc URL and server log ----"
-    adb shell "run-as $PKG cat shared_prefs/app_prefs.xml" 2> /dev/null | tr -d '\r' | grep go2rtc_server_url || echo "no go2rtc_server_url in app_prefs"
+    echo "---- saved preferences and server log ----"
+    adb shell "run-as $PKG ls -l shared_prefs" 2> /dev/null | tr -d '\r'
+    adb shell "run-as $PKG cat shared_prefs/app_prefs.xml" 2> /dev/null | tr -d '\r' || true
     http "${AUTH[@]}" "$BASE/api/logs" > /dev/null
-    grep -E "Loaded go2rtc URL|Intent:|Queued|Playing" "$WORK/body" | tail -n 20
+    grep -E "Loaded go2rtc URL|go2rtc server URL saved|Intent:|Queued|Playing|Tour stopped" "$WORK/body" | tail -n 20
 }
 
 diagnostics() {
@@ -276,6 +278,7 @@ scenario() { # name function [am start arguments...]
             return 0
         fi
         media3_log
+        prefs_dump
         pid_after=$(app_pid)
         if [ "$attempt" -eq 1 ] && [ "$pid_before" != "$pid_after" ]; then
             echo "note: the app process changed ($pid_before to $pid_after) during $name, so the system killed it; running it again"
@@ -332,6 +335,7 @@ prepare_app() { # apk
     expect "choose the Media3 player" 200 "$(post_json /api/settings '{"player": "media3"}')"
     expect "read the settings" 200 "$(http "${AUTH[@]}" "$BASE/api/settings")"
     body_has "the player is media3" '"player": *"media3"'
+    prefs_dump
 }
 
 # The end of a script: the crash check and the verdict. $1 names the script in the summary.
