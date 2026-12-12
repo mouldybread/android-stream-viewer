@@ -36,11 +36,15 @@ if [ -z "$tools" ] || [ ! -x "$tools/apksigner" ] || [ ! -x "$tools/aapt2" ]; th
 fi
 
 certs=$("$tools/apksigner" verify --print-certs "$apk") || fail "apksigner rejected $apk"
-signers=$(grep -c '^Signer #' <<<"$certs" || true)
+# One signer prints one SHA-256 line, whatever the label ("Signer #1" or "Signer (minSdkVersion=...)").
+digest_re='^Signer .*certificate SHA-256 digest: '
+signers=$(grep -cE "$digest_re" <<<"$certs" || true)
 if [ "$signers" -ne 1 ]; then
+    echo "apksigner (build tools ${tools##*/}) printed:"
+    echo "$certs"
     fail "Expected one signer, found $signers"
 fi
-actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<<"$certs" | tr 'A-F' 'a-f')
+actual=$(sed -nE "s/${digest_re}//p" <<<"$certs" | tr -d ' \r' | tr 'A-F' 'a-f')
 if [ "$actual" != "$expected" ]; then
     fail "Signing certificate $actual is not the expected $expected"
 fi
