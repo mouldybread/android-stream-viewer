@@ -266,8 +266,18 @@
         node.textContent = tour.currentStream ? base + TOUR_PLAYING + tour.currentStream : base;
     }
 
+    // One button starts and stops the tour: green "Start Tour" while no tour runs, red "Stop Tour" while one does.
+    function updateTourButton(tour) {
+        var button = byId('tour-toggle-btn');
+        var running = !!(tour && tour.active);
+        button.textContent = running ? '\u23F9\uFE0F Stop Tour' : '\u25B6\uFE0F Start Tour';
+        button.classList.toggle('danger', running);
+        button.classList.toggle('success', !running);
+    }
+
     function renderTour(tour) {
         lastTour = tour;
+        updateTourButton(tour);
         showTourPlaying(tour);
     }
 
@@ -505,6 +515,16 @@
         }
     }
 
+    // The button follows the tour state the device reports, so it is never changed on a guess.
+    async function toggleTour() {
+        if (lastTour && lastTour.active) {
+            var stopped = await actions.stopTour();
+            if (stopped && stopped.ok) sync.refreshNow();
+            return;
+        }
+        await startTour();
+    }
+
     // Burn-in protection shows in the status bar: a green dot when it is on, a red dot when it is off.
     function updateBurnInStatus(enabled) {
         var node = byId('burn-in-state');
@@ -703,8 +723,7 @@
             case 'show-add': showAddCamera(); break;
             case 'hide-add': hideAddCamera(); break;
             case 'save-camera': saveNewCamera(); break;
-            case 'start-tour': startTour(); break;
-            case 'stop-tour': actions.stopTour(); break;
+            case 'toggle-tour': toggleTour(); break;
             case 'toggle-logs': toggleLogs(); break;
             case 'pause-logs': toggleLogPause(); break;
             case 'copy-logs': copyLogs(); break;
