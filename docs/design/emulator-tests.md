@@ -16,8 +16,8 @@ The `emulator` job in `.github/workflows/pr.yml` installs the debug APK on an An
 - The request guard on a real Android: no code is 401, a forwarded address grants nothing, an unknown `Host` is 403, `PUT` is 405, a foreign `Origin` on a `POST` is 403, a declared body over 64 KiB is 413.
 - Sign-in sets `sv_session` with `HttpOnly` and `SameSite=Strict`, the cookie alone works, and a signed-out cookie is refused.
 - Routes: save and read cameras, a camera id with a quote is 400, an unknown id is 404, `POST /api/discover` and `POST /api/config` refuse a public address, `POST /api/stop` while idle is 200, `GET /api/settings` and `GET /api/burn-in/status`.
-- Launching with `camera_name` (a saved camera and an unknown one) does not crash and is logged.
-- Burn-in: a whole blank and its restore, using the debug timing extras below. When the system kills the app process during the wait (the emulator's Play services can restart and take the app with them), the launch is repeated up to three times.
+- Launching with `camera_name` (a saved camera and an unknown one) does not crash and is logged. When the system kills the app process during one of these checks (see "Emulator quirks"), the check runs again, up to three times.
+- Burn-in: a whole blank and its restore, using the debug timing extras below. When the system kills the app process during the wait, the launch is repeated up to three times.
 - After five wrong codes the address is locked (429 with `Retry-After`). This runs last.
 - No crash was logged for the app.
 
@@ -34,10 +34,10 @@ The `emulator` job in `.github/workflows/pr.yml` installs the debug APK on an An
 
 Each scenario starts the app fresh. If the system killed the app process during a scenario, the scenario runs once more and the log says so.
 
-- `POST /api/discover` with the fake address answers 200, lists `cam1` and `cam2`, and returns no source URL. An unknown `player` value is 400 and names the field; `media3` is saved.
+- `POST /api/discover` with the fake address answers 200, lists `cam1` and `cam2`, and returns no source URL. The test then waits until the address is in the app's preferences file. An unknown `player` value is 400 and names the field; `media3` is saved.
 - **Play and stop:** `/api/status` reports `playback.codec` `h264`, the saved and the used player are `media3`, the fake server sees a reader, and after `POST /api/stop` the RTSP session closes and nothing is playing.
 - **Tour:** a tour with a 5 second interval moves from one camera to the next and comes back. The event log never shows more than one open RTSP session, so the old stream is closed before the next one opens, and every session is closed after stop.
-- **Unplugged camera:** with the publisher stopped while Media3 plays, the app tries RTSP again after about 5 seconds and again 10 seconds later, then gives up. `/api/status` then reports the WebView as the player in use (`playback.player`) while the saved `player` stays `media3`, `/api/logs` has `Media3 failed for cam1`, and no more RTSP connections follow.
+- **Unplugged camera:** with the publisher stopped while Media3 plays, the app tries RTSP again after about 5 seconds and again 10 seconds later, then gives up. `/api/status` then reports the WebView as the player in use (`playback.player`) while the saved `player` stays `media3`, `/api/logs` has `Media3 failed for cam1`, and no more RTSP connections follow. The mediamtx log has whole seconds, so a connection opened just before the unplug can show up next to it; connections less than 3 seconds after the unplug are not counted as retries.
 - **Launch intents:** a cold start with `--ei camera_name 1` plays the camera named `1`. An intent with `--es camera_name PlayTwo` while `cam1` plays switches to it, and never more than one RTSP session is open.
 - **Stop during a tour:** `POST /api/stop` ends the tour, closes the session, and the tour does not resume.
 - **Stop during a burn-in blank:** the stream does not come back after the blank, and no camera opens.
@@ -51,8 +51,14 @@ These run the service without a screen.
 - **Notifications denied** (API 33 and later, so only the API 34 run): after `pm revoke POST_NOTIFICATIONS` the server answers and the service runs. API 29 has no such permission and skips the check.
 - **Port 9090 held by another program** (`nc` on the emulator): the app does not answer while the port is held, and once the port is free the server comes back through its retries (5, 10, 20, 40 and 80 seconds).
 - **Force-stop:** the server stays down until the app is started again.
-- **The process is killed** (`run-as kill -9`): the service is `START_STICKY`, so Android restarts it without a screen. This is the current behaviour; the first notes in #9 assumed the service would not return. `displayAttached` is false, a play command answers 202 with `queued: true`, and it runs when the screen opens.
-- **Reboot with the screen never opened:** after `adb reboot` the boot receiver starts the service, the server answers, and a play command is queued and runs when the screen opens. Then the process is killed again, and a launch intent with `--es camera_name PlayTwo` opens the screen of the screenless service and plays the camera, as a launcher or an automation would send it. This runs last because it is the slowest.
+- **The process is killed** (a debug launch extra, see below; `run-as kill -9` does not work on API 29): the service is `START_STICKY`, so Android restarts it without a screen. This is the current behaviour; the first notes in #9 assumed the service would not return. `displayAttached` is false, a play command answers 202 with `queued: true`, and it runs when the screen opens. On Android 8 to 10 the system can stop the restarted service again at once (`Stopping service due to app idle`, seen on API 29 after a reboot), so `ServiceWatchdog` also sets an alarm that starts the service again within 30 seconds. When the server does not come back, the test prints the ActivityManager lines about the app, the new process's log and the app's standby bucket.
+- **Reboot with the screen never opened:** after `adb reboot` the boot receiver starts the service and the server answers. The test then waits until the app reaches the fake go2rtc, because the emulator's network can take half a minute after a boot (`ENETUNREACH`). A play command is queued and runs when the screen opens. Then the process is killed again, and a launch intent with `--es camera_name PlayTwo` opens the screen of the screenless service and plays the camera, as a launcher or an automation would send it. This runs last because it is the slowest.
+
+## Emulator quirks the scripts handle
+
+- **Play services restart early in a run.** The system then kills the app process, because the app holds a provider connection to them (`am_kill ... FontsProvider`). The smoke test repeats a launch-intent check or the burn-in launch, and the playback `scenario` runs again, when the process id changed.
+- **No network right after a reboot.** See the reboot test above.
+- **Software decoding.** `no frame!` lines from the h264 decoder and `Failed to find ColorBuffer` lines from the emulator are noise.
 
 ## What they do not check
 
@@ -60,17 +66,26 @@ The emulator decodes in software and is not a TV. Latency, dropped frames, memor
 
 The fake servers pin mediamtx `v1.22.1` and its SHA-256 in `pr.yml`. Dependabot does not see them; change both together.
 
-## Debug timing extras for burn-in
+## Debug launch extras
 
-Burn-in blanks the screen for 1 minute every 2 hours. A test cannot wait for that, so a **debug build** reads two launch extras (`launch/DebugExtras.kt`):
+A **debug build** reads these extras from a launch intent (`launch/DebugExtras.kt`). A release build ignores all of them, and there is no web route for any of them, so nothing on the network can set them.
+
+Burn-in blanks the screen for 1 minute every 2 hours. A test cannot wait for that, so two extras change the timings:
 
 ```powershell
 adb shell am start -n com.tpn.streamviewer/.MainActivity --ei debug_burn_in_interval_s 15 --ei debug_burn_in_duration_s 5
 ```
 
 - Both are whole seconds. The interval is 5 to 3600, the blank 1 to 600, and the blank must be shorter than the interval. Anything else is ignored.
-- They are read only when `BuildConfig.DEBUG` is true, so a release build ignores them and keeps 2 hours and 1 minute. `GET /api/burn-in/status` still reports 120 and 60.
-- They come only from a launch intent. There is no web route for them, so nothing on the network can change the timings.
+- A release build keeps 2 hours and 1 minute. `GET /api/burn-in/status` still reports 120 and 60.
+
+The lifecycle test kills the app process with:
+
+```powershell
+adb shell am start -n com.tpn.streamviewer/.MainActivity --ez debug_kill_process true
+```
+
+- Only `true` counts. The debug build kills its own process, because `run-as <pkg> kill -9 <pid>` fails on API 29 (`unknown pid`).
 
 ## Running it by hand
 
