@@ -74,16 +74,32 @@ wait_log() { # text seconds
     return 1
 }
 
+# What the device was doing: asleep, which screen was on top, whether the app was killed or hung.
+device_state() {
+    echo "---- device state ----"
+    adb shell dumpsys power 2> /dev/null | grep -E 'mWakefulness=|Display Power' | head -n 4
+    adb shell dumpsys activity activities 2> /dev/null | grep -E 'topResumedActivity|mResumedActivity' | head -n 3
+    echo "app pid: $(adb shell pidof "$PKG" 2> /dev/null | tr -d '\r')"
+    adb logcat -d -b events 2> /dev/null | grep -E 'am_anr|am_proc_died|am_kill|am_destroy_activity' | tail -n 12
+}
+
 diagnostics() {
     echo "---- logcat (StreamViewer) ----"
     adb logcat -d -s StreamViewer:V 2> /dev/null | tail -n 120
     echo "---- crashes ----"
     adb logcat -d -b crash 2> /dev/null | tail -n 60
+    device_state
 }
 
 # ---- install and start ----
 adb wait-for-device
 adb forward tcp:9090 tcp:9090
+# Keep the device awake: burn-in protection runs on timers, and a device that went to sleep
+# would not run them. A screen that turns off is not what this test is about.
+adb shell input keyevent KEYCODE_WAKEUP || true
+adb shell svc power stayon true || true
+adb shell settings put system screen_off_timeout 2147483647 || true
+adb shell wm dismiss-keyguard || true
 if ! adb install -r -g "$APK" > /dev/null; then
     echo "FAIL the APK did not install"
     exit 1
@@ -181,9 +197,11 @@ if launch --ei debug_burn_in_interval_s 15 --ei debug_burn_in_duration_s 5; then
             pass "the display was restored"
         else
             fail "the display was not restored"
+            device_state
         fi
     else
         fail "the screen did not blank"
+        device_state
     fi
     expect "the server answers after a blank" 200 "$(http "$BASE/api/health")"
 else
