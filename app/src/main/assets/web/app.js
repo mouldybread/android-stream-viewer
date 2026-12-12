@@ -77,6 +77,7 @@
         fetch: api,
         getCameras: function () { return cameras; },
         setCameras: function (list) { renderCameras(list); },
+        getServerUrl: function () { return serverUrl || byId('server-url').value.trim(); },
         report: report,
         newId: function () { return SV.newCameraId(window.crypto); }
     });

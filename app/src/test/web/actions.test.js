@@ -21,11 +21,13 @@ function setup(options = {}) {
         ],
         requests: [],
         failNext: null,
-        streams: { front: {}, garden: {} }
+        streams: { front: {}, garden: {} },
+        status: options.status || { playing: false, streamName: null, protocol: null, tourActive: false }
     };
     const reports = [];
     let local = device.cameras.map((c) => Object.assign({}, c));
     let ids = 0;
+    const serverUrl = options.serverUrl === undefined ? 'http://go2rtc:1984' : options.serverUrl;
     const env = {
         fetch: async (url, init) => {
             const method = (init && init.method) || 'GET';
@@ -42,6 +44,9 @@ function setup(options = {}) {
                 return reply(failure.status, failure.body);
             }
             if (method === 'GET' && url === '/api/cameras') return reply(200, device.cameras);
+            if (method === 'GET' && url === '/api/status') {
+                return options.statusFails ? reply(500, { success: false, message: 'Broken' }) : reply(200, device.status);
+            }
             if (method === 'POST' && url === '/api/cameras') { device.cameras = body; return reply(200, { success: true, count: body.length }); }
             const toggle = /^\/api\/camera\/([^/]+)\/toggle$/.exec(url);
             if (method === 'POST' && toggle) {
@@ -58,6 +63,7 @@ function setup(options = {}) {
         },
         getCameras: () => local,
         setCameras: (list) => { local = list; },
+        getServerUrl: () => serverUrl,
         report: (message, kind) => reports.push([message, kind]),
         newId: () => 'cam-new' + (++ids)
     };
@@ -131,6 +137,65 @@ test('protocol, clear all and settings go to the right endpoints', async () => {
     assert.equal(t.device.requests[t.device.requests.length - 1].url, '/api/burn-in/toggle');
     await t.actions.clearAll();
     assert.deepEqual(t.device.cameras, []);
+});
+
+// ---- switching the protocol of the camera that is on screen ------------------------------
+
+test('switching the protocol of the camera on screen plays it again with the new protocol', async () => {
+    const t = setup({ status: { playing: true, streamName: 'front', protocol: 'mse', tourActive: false } });
+    const result = await t.actions.setProtocol('a', 'webrtc');
+    assert.equal(result.ok, true);
+    assert.equal(result.restarted, true);
+    assert.equal(t.device.cameras.find((c) => c.id === 'a').protocol, 'webrtc');
+    const played = writes(t).filter((r) => r.url === '/api/config');
+    assert.equal(played.length, 1);
+    assert.deepEqual(played[0].body, { go2rtcUrl: 'http://go2rtc:1984', streamName: 'front', protocol: 'webrtc' });
+    assert.equal(t.reports.length, 1);
+    assert.match(t.reports[0][0], /Front: WEBRTC \(restarted\)/);
+    assert.equal(t.reports[0][1], 'success');
+});
+
+test('switching the protocol of a camera that is not on screen only saves it', async () => {
+    const t = setup({ status: { playing: true, streamName: 'back', protocol: 'mse', tourActive: false } });
+    const result = await t.actions.setProtocol('a', 'webrtc');
+    assert.equal(result.restarted, false);
+    assert.equal(writes(t).filter((r) => r.url === '/api/config').length, 0);
+    assert.equal(t.device.cameras.find((c) => c.id === 'a').protocol, 'webrtc');
+    assert.equal(t.reports.length, 1);
+    assert.ok(!/restarted/.test(t.reports[0][0]));
+});
+
+test('a protocol switch leaves a running tour alone', async () => {
+    const t = setup({ status: { playing: true, streamName: 'front', protocol: 'mse', tourActive: true } });
+    await t.actions.setProtocol('a', 'webrtc');
+    assert.equal(writes(t).filter((r) => r.url === '/api/config').length, 0);
+    assert.equal(t.reports.length, 1);
+});
+
+test('choosing the protocol the camera already has changes and restarts nothing', async () => {
+    const t = setup({ status: { playing: true, streamName: 'front', protocol: 'mse', tourActive: false } });
+    await t.actions.setProtocol('a', 'mse');
+    assert.equal(t.device.requests.filter((r) => r.url === '/api/status').length, 0);
+    assert.equal(writes(t).filter((r) => r.url === '/api/config').length, 0);
+    assert.equal(t.reports.length, 1);
+});
+
+test('if the restart cannot be done the protocol stays saved and the message is still one', async () => {
+    const t = setup({ statusFails: true });
+    const result = await t.actions.setProtocol('a', 'webrtc');
+    assert.equal(result.ok, true);
+    assert.equal(t.device.cameras.find((c) => c.id === 'a').protocol, 'webrtc');
+    assert.equal(writes(t).filter((r) => r.url === '/api/config').length, 0);
+    assert.equal(t.reports.length, 1);
+    assert.equal(t.reports[0][1], 'success');
+});
+
+test('without a go2rtc address the protocol is saved and the device is not asked', async () => {
+    const t = setup({ serverUrl: '', status: { playing: true, streamName: 'front', protocol: 'mse', tourActive: false } });
+    await t.actions.setProtocol('a', 'webrtc');
+    assert.equal(t.device.requests.filter((r) => r.url === '/api/status').length, 0);
+    assert.equal(t.device.cameras.find((c) => c.id === 'a').protocol, 'webrtc');
+    assert.equal(t.reports.length, 1);
 });
 
 // ---- adding and discovering ----------------------------------------------------------

@@ -55,6 +55,30 @@
             return found ? found.name : id;
         }
 
+        // Saving a protocol does not change what the screen shows. When this camera is the one on
+        // screen (and no tour is running), play it again with the new protocol. This is best effort:
+        // the protocol is already saved, so any problem here leaves it saved and the stream as it was.
+        async function restartIfShowing(streamName, protocol) {
+            var url = env.getServerUrl ? env.getServerUrl() : '';
+            if (!url || !streamName) return false;
+            try {
+                var statusResponse = await env.fetch('/api/status');
+                if (!statusResponse.ok) return false;
+                var status = await statusResponse.json();
+                if (!status || !status.playing || status.tourActive) return false;
+                if (status.streamName !== streamName || status.protocol === protocol) return false;
+                var played = await postJson('/api/config', {
+                    go2rtcUrl: url,
+                    streamName: streamName,
+                    protocol: protocol
+                });
+                return !!played.ok;
+            } catch (error) {
+                if (error && error.unauthorized) throw error;
+                return false;
+            }
+        }
+
         // Runs one action: a thrown error becomes the single message, a sign-out is silent.
         async function run(task) {
             try {
@@ -132,12 +156,20 @@
                 return run(async function () {
                     requireId(id);
                     var name = id;
+                    var streamName = null;
+                    var changed = false;
                     await saveWhole(function (list) {
                         name = nameOf(list, id);
+                        var found = list.find(function (c) { return c.id === id; });
+                        if (found) {
+                            streamName = found.streamName;
+                            changed = found.protocol !== protocol;
+                        }
                         return list.map(function (c) { return c.id === id ? Object.assign({}, c, { protocol: protocol }) : c; });
                     });
-                    env.report('\u2713 ' + name + ': ' + String(protocol).toUpperCase(), 'success');
-                    return { ok: true };
+                    var restarted = changed && await restartIfShowing(streamName, protocol);
+                    env.report('\u2713 ' + name + ': ' + String(protocol).toUpperCase() + (restarted ? ' (restarted)' : ''), 'success');
+                    return { ok: true, restarted: restarted };
                 });
             },
 
