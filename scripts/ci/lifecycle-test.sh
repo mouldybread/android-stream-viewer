@@ -125,12 +125,13 @@ lifecycle_force_stop() {
     fi
 }
 
-# Kills the app process and waits for the sticky service to come back without a screen.
+# Kills the app process and waits for the sticky service to come back without a screen. The shell
+# cannot do it on every Android (run-as kill -9 fails on API 29: unknown pid), so the debug build
+# kills its own process when it is started with --ez debug_kill_process true.
 restart_without_screen() {
-    local before after out
+    local before after
     before=$(app_pid)
-    out=$(adb shell "run-as $PKG kill -9 $before" 2>&1 | tr -d '\r')
-    echo "run-as kill output: ${out:-<none>}"
+    adb shell am start -n "$PKG/.MainActivity" --ez debug_kill_process true > /dev/null 2>&1
     sleep 3
     if [ -n "$before" ] && [ "$(app_pid)" = "$before" ]; then
         fail "the app process did not die"

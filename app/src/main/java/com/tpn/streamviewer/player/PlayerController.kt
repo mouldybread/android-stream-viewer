@@ -54,6 +54,18 @@ class PlayerController(
         playStream(state.currentGo2rtcUrl, state.currentStreamName, state.currentProtocol, forceFullReload = true)
     }
 
+    /**
+     * Tells the server what is playing. A stream can start before the server exists (a launch
+     * intent on a cold start runs before the service has built it), and the service builds a new
+     * server after a restart, so this runs every time a server starts. Must run on the main thread.
+     */
+    fun publishState() {
+        if (state.currentStreamName.isEmpty()) return
+        val server = serverProvider() ?: return
+        server.updatePlaybackState(state.currentStreamName, state.currentProtocol, state.currentGo2rtcUrl)
+        server.setPlaybackMetricsProvider { native.metrics() }
+    }
+
     /** The four lines handleIntent ran before starting a camera. */
     fun cancelPendingWork() {
         health.stop()

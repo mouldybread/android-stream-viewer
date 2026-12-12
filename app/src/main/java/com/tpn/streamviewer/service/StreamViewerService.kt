@@ -92,6 +92,8 @@ class StreamViewerService : Service() {
         server.setBurnInProtectionCallback { enabled -> display.setBurnIn(enabled) }
         server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
         ServerHolder.server = server
+        // A screen that started a stream before this server existed tells it what is playing.
+        display.serverStarted()
 
         return object : ManagedServer {
             override val isAlive: Boolean get() = server.isAlive

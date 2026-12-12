@@ -41,6 +41,11 @@ class LaunchIntentHandler(
 
     fun handleIntent(intent: Intent?) {
         if (intent == null) return
+        // Test only (debug build): the emulator tests kill the app process this way.
+        if (DebugExtras.killRequested(intent)) {
+            DebugExtras.killOwnProcess(context)
+            return
+        }
         val cameraName = requestedCamera(intent) ?: return
 
         Log.d(tag, "Intent received with camera_name: $cameraName")

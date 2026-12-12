@@ -32,6 +32,8 @@ class ActivityDisplay(
 
     override fun setBurnIn(enabled: Boolean) = onUi("burn-in") { burnIn.setBurnInProtection(enabled) }
 
+    override fun publishState() = onUi("publish state") { player.publishState() }
+
     private fun onUi(what: String, block: () -> Unit) {
         activity.runOnUiThread {
             try {
