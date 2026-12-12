@@ -11,9 +11,13 @@
     var deleteTimer = null;
     var clearArmed = false;
     var clearTimer = null;
+    var urlArmed = false;
+    var urlTimer = null;
     var allowDuplicate = false;
     var modalOpener = null;
     var loggedOut = false;
+    var dragState = null;
+    var playingStream = null;
 
     var logsVisible = false;
     var logsPaused = false;
@@ -95,9 +99,14 @@
         onUnauthorized: goLogin
     });
 
+    // Play and pause are one button that swaps its action, so focus treats them as the same control.
+    function focusAction(action) {
+        return action === 'pause' ? 'test' : action;
+    }
+
     function focusKeyOf(node) {
         if (!node || !node.closest || !node.closest('#camera-list')) return null;
-        return [node.getAttribute('data-action'), node.getAttribute('data-id'), node.getAttribute('data-protocol')];
+        return [focusAction(node.getAttribute('data-action')), node.getAttribute('data-id'), node.getAttribute('data-protocol')];
     }
 
     function restoreFocus(key) {
@@ -105,7 +114,7 @@
         var buttons = byId('camera-list').querySelectorAll('[data-action]');
         for (var i = 0; i < buttons.length; i++) {
             var b = buttons[i];
-            if (b.getAttribute('data-action') === key[0] && b.getAttribute('data-id') === key[1] &&
+            if (focusAction(b.getAttribute('data-action')) === key[0] && b.getAttribute('data-id') === key[1] &&
                 b.getAttribute('data-protocol') === key[2]) {
                 b.focus();
                 return;
@@ -126,6 +135,11 @@
 
     // Redraws only when the list changed, so a focused button or an open field is left alone.
     function renderCameras(list) {
+        // A redraw would replace the row being held. The next update draws the list instead.
+        if (dragState) {
+            renderedKey = null;
+            return;
+        }
         var key = SV.cameraKey(list);
         cameras = SV.sortCameras(list);
         byId('camera-count').textContent = String(cameras.length);
@@ -142,9 +156,9 @@
             return;
         }
         cameras.forEach(function (cam) {
-            listNode.appendChild(SV.buildCameraItem(document, cam, webrtcSupported));
+            var playing = playingStream !== null && cam.streamName === playingStream;
+            listNode.appendChild(SV.buildCameraItem(document, cam, webrtcSupported, playing));
         });
-        setupDragAndDrop();
         applyArmedDelete();
         restoreFocus(focusKey);
     }
@@ -178,32 +192,48 @@
         }
     }
 
+    // One tile per number: a small label over the value. The tiles share a <dl>, one <div> each.
     function renderMetrics(playback) {
         var list = byId('metrics');
         while (list.firstChild) {
             list.removeChild(list.firstChild);
         }
         SV.formatPlayback(playback).forEach(function (row) {
+            var tile = document.createElement('div');
+            tile.className = 'metric';
             var term = document.createElement('dt');
             term.textContent = row.label;
             var value = document.createElement('dd');
             value.textContent = row.value;
-            list.appendChild(term);
-            list.appendChild(value);
+            tile.appendChild(term);
+            tile.appendChild(value);
+            list.appendChild(tile);
         });
+    }
+
+    // The stream that is on the screen and playing, or null.
+    function shownStream(status) {
+        return status.playing && status.displayAttached !== false && status.streamName ? status.streamName : null;
     }
 
     function renderStatus(status) {
         syncGo2rtcUrl(status);
         statusSeen = true;
 
+        var shown = shownStream(status);
+        if (shown !== playingStream) {
+            playingStream = shown;
+            renderedKey = null;
+            renderCameras(cameras);
+        }
+
         var now = byId('now-playing');
         if (status.displayAttached === false) {
-            now.textContent = 'The Stream Viewer screen is not open on the device';
+            now.textContent = 'Screen not open on the device';
         } else if (status.playing && status.streamName) {
-            now.textContent = 'Showing: ' + status.streamName + ' (' + (status.protocol || '?') + ')';
+            now.textContent = status.streamName + ' (' + (status.protocol || '?') + ')';
         } else {
-            now.textContent = 'Nothing is playing';
+            now.textContent = 'Nothing playing';
         }
 
         // Do not change a control the user is working with.
@@ -217,37 +247,92 @@
             ? 'In use now: ' + inUse + ' (the saved player failed for this camera)'
             : '';
         renderMetrics(status.playback);
+        setHidden(byId('metrics'), shown === null);
     }
 
+    // The tour shows in the status bar only while it runs; with no tour the item is empty and hidden.
     function renderTour(tour) {
-        byId('tour-state').textContent = tour && tour.active
-            ? 'Tour running over ' + tour.cameraCount + ' cameras' + (tour.currentStream ? ', now ' + tour.currentStream : '')
-            : 'No tour is running';
+        var node = byId('tour-state');
+        var active = !!(tour && tour.active);
+        node.textContent = active
+            ? '\u25B6\uFE0F Tour running over ' + tour.cameraCount + ' cameras' + (tour.currentStream ? ', now ' + tour.currentStream : '')
+            : '';
+        setHidden(node, !active);
     }
 
     // ---- Camera list ----
 
-    function setupDragAndDrop() {
-        var items = document.querySelectorAll('.camera-item');
-        var draggedItem = null;
-        items.forEach(function (item) {
-            item.addEventListener('dragstart', function (e) {
-                draggedItem = this;
-                this.classList.add('dragging');
-                e.dataTransfer.effectAllowed = 'move';
-            });
-            item.addEventListener('dragend', function () { this.classList.remove('dragging'); });
-            item.addEventListener('dragover', function (e) {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-            });
-            item.addEventListener('drop', function (e) {
-                e.preventDefault();
-                if (draggedItem && draggedItem !== this) {
-                    actions.reorder(draggedItem.getAttribute('data-id'), this.getAttribute('data-id'));
-                }
-            });
-        });
+    // Reordering: drag the handle at the left of a row with a mouse, a finger or a pen, or press
+    // the Up or Down arrow key while the handle has focus. The drop line shows where the camera
+    // lands: below the row it is dropped on when moving down, above it when moving up.
+
+    var DRAG_EDGE_PX = 100;
+    var DRAG_SCROLL_PX = 16;
+
+    function rowAt(x, y) {
+        var node = document.elementFromPoint(x, y);
+        return node && node.closest ? node.closest('.camera-item') : null;
+    }
+
+    function clearDropMarks() {
+        var marked = byId('camera-list').querySelectorAll('.drop-before, .drop-after');
+        for (var i = 0; i < marked.length; i++) {
+            marked[i].classList.remove('drop-before', 'drop-after');
+        }
+    }
+
+    function indexOfCamera(id) {
+        return cameras.findIndex(function (c) { return c.id === id; });
+    }
+
+    function startDrag(event) {
+        var handle = event.target && event.target.closest ? event.target.closest('.drag-handle') : null;
+        if (!handle || dragState || event.button > 0) return;
+        var row = handle.closest('.camera-item');
+        if (!row) return;
+        event.preventDefault();
+        try {
+            handle.setPointerCapture(event.pointerId);
+        } catch (e) {
+            // Without capture the drag still works while the pointer stays over the list.
+        }
+        dragState = { id: row.getAttribute('data-id'), row: row, pointerId: event.pointerId, targetId: null };
+        row.classList.add('dragging');
+    }
+
+    function moveDrag(event) {
+        if (!dragState || event.pointerId !== dragState.pointerId) return;
+        if (event.clientY < DRAG_EDGE_PX) {
+            window.scrollBy(0, -DRAG_SCROLL_PX);
+        } else if (event.clientY > window.innerHeight - DRAG_EDGE_PX) {
+            window.scrollBy(0, DRAG_SCROLL_PX);
+        }
+        clearDropMarks();
+        dragState.targetId = null;
+        var row = rowAt(event.clientX, event.clientY);
+        if (!row || row === dragState.row) return;
+        var targetId = row.getAttribute('data-id');
+        var below = indexOfCamera(targetId) > indexOfCamera(dragState.id);
+        row.classList.add(below ? 'drop-after' : 'drop-before');
+        dragState.targetId = targetId;
+    }
+
+    function finishDrag(event, drop) {
+        if (!dragState || event.pointerId !== dragState.pointerId) return;
+        var finished = dragState;
+        finished.row.classList.remove('dragging');
+        clearDropMarks();
+        dragState = null;
+        if (drop && finished.targetId) actions.reorder(finished.id, finished.targetId);
+    }
+
+    function handleKey(event) {
+        var handle = event.target && event.target.closest ? event.target.closest('.drag-handle') : null;
+        if (!handle) return;
+        var direction = event.key === 'ArrowUp' ? -1 : (event.key === 'ArrowDown' ? 1 : 0);
+        if (!direction) return;
+        event.preventDefault();
+        actions.moveCamera(handle.getAttribute('data-id'), direction);
     }
 
     function disarmDelete() {
@@ -272,6 +357,21 @@
         actions.deleteCamera(id);
     }
 
+    // Pause stops what the screen shows (and a running tour). The button is a play button again at once.
+    async function pauseCamera(id) {
+        var camera = cameras.find(function (c) { return c.id === id; });
+        try {
+            var response = await api('/api/stop', { method: 'POST' });
+            if (!response.ok) throw new Error('Pause failed');
+            playingStream = null;
+            renderedKey = null;
+            renderCameras(cameras);
+            report('\u23F8\uFE0F Paused: ' + (camera ? camera.name : 'camera'), 'success');
+        } catch (error) {
+            if (!error.unauthorized) report('\u2717 ' + error.message, 'error');
+        }
+    }
+
     function disarmClearAll() {
         clearArmed = false;
         var button = byId('clear-all-btn');
@@ -294,7 +394,27 @@
         actions.clearAll();
     }
 
+    function disarmRemoveUrl() {
+        urlArmed = false;
+        clearTimeout(urlTimer);
+        var button = byId('removeGo2rtcUrlBtn');
+        button.textContent = '\uD83D\uDDD1\uFE0F';
+        button.classList.remove('armed');
+    }
+
+    // The first press arms the trash button, the second press within three seconds removes the URL.
     function removeGo2rtcUrl() {
+        if (!urlArmed) {
+            urlArmed = true;
+            var button = byId('removeGo2rtcUrlBtn');
+            button.textContent = '\u26A0\uFE0F';
+            button.classList.add('armed');
+            clearTimeout(urlTimer);
+            urlTimer = setTimeout(disarmRemoveUrl, 3000);
+            report('\u26A0\uFE0F Press the trash button again to remove the go2rtc server URL', 'warn');
+            return;
+        }
+        disarmRemoveUrl();
         localStorage.removeItem('go2rtcServerUrl');
         serverUrl = '';
         var input = byId('server-url');
@@ -368,12 +488,14 @@
         actions.startTour(parseInt(byId('tour-duration').value, 10));
     }
 
+    // Burn-in protection shows in the status bar: a green dot when it is on, a red dot when it is off.
     function updateBurnInStatus(enabled) {
-        var line = byId('burn-in-status');
-        line.classList.toggle('warn', !enabled);
-        line.textContent = enabled
-            ? '\u2713 Protection active: Screen will blank for 1 minute every 2 hours'
-            : '\u26A0\uFE0F Protection disabled';
+        var node = byId('burn-in-state');
+        node.textContent = enabled
+            ? '\uD83D\uDFE2 Burn-in protection on'
+            : '\uD83D\uDD34 Burn-in protection off';
+        node.title = enabled ? 'The screen blanks for 1 minute every 2 hours' : 'The screen is not blanked';
+        setHidden(node, false);
     }
 
     async function loadBurnInStatus() {
@@ -476,10 +598,12 @@
 
     function toggleLogs() {
         logsVisible = !logsVisible;
+        var button = document.querySelector('[data-action="toggle-logs"]');
+        button.textContent = logsVisible ? '\uD83D\uDC41\uFE0F Hide Logs' : '\uD83D\uDC41\uFE0F View Logs';
+        button.setAttribute('aria-expanded', String(logsVisible));
+        button.setAttribute('aria-controls', 'logs');
         var box = byId('logs');
-        var controls = byId('log-controls');
         box.classList.toggle('visible', logsVisible);
-        setHidden(controls, !logsVisible);
         if (logsVisible) {
             byId('logs-content').textContent = loadPersistedLogs() + 'Loading...';
             if (!logsPaused) logLoop.start();
@@ -488,12 +612,12 @@
         }
     }
 
+    // One button: it reads "Pause Updates" while the log is live and "Resume Updates" while it is paused.
     function toggleLogPause() {
         logsPaused = !logsPaused;
-        var indicator = byId('log-status');
+        var button = byId('pause-logs-btn');
         var box = byId('logs');
-        indicator.textContent = logsPaused ? '\u23F8 Paused' : '\u25CF Live';
-        indicator.classList.toggle('paused', logsPaused);
+        button.textContent = logsPaused ? '\u25B6\uFE0F Resume Updates' : '\u23F8\uFE0F Pause Updates';
         box.classList.toggle('paused', logsPaused);
         if (logsPaused) {
             logLoop.stop();
@@ -571,13 +695,21 @@
             case 'logout': logout(); break;
             case 'protocol': actions.setProtocol(id, target.getAttribute('data-protocol')); break;
             case 'test': testCamera(id); break;
+            case 'pause': pauseCamera(id); break;
             case 'toggle': actions.toggleCamera(id); break;
             case 'delete': deleteCamera(id); break;
-            case 'move-up': actions.moveCamera(id, -1); break;
-            case 'move-down': actions.moveCamera(id, 1); break;
+            case 'drag': break; // the pointer and key handlers below move the camera, not a click
             default: break;
         }
     });
+
+    var cameraList = byId('camera-list');
+    cameraList.addEventListener('pointerdown', startDrag);
+    cameraList.addEventListener('pointermove', moveDrag);
+    cameraList.addEventListener('pointerup', function (event) { finishDrag(event, true); });
+    cameraList.addEventListener('pointercancel', function (event) { finishDrag(event, false); });
+    cameraList.addEventListener('lostpointercapture', function (event) { finishDrag(event, false); });
+    cameraList.addEventListener('keydown', handleKey);
 
     byId('burn-in-toggle').addEventListener('change', toggleBurnIn);
     byId('player-select').addEventListener('change', function () { saveSettings({ player: this.value }); });

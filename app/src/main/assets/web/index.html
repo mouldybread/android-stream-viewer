@@ -12,6 +12,8 @@
 <div class="status-bar" role="status" aria-live="polite">
     <span id="connection-state" class="conn conn-connecting">Connecting&hellip;</span>
     <span id="last-refresh" class="refreshed"></span>
+    <span id="burn-in-state" class="hidden"></span>
+    <span id="tour-state" class="conn hidden"></span>
     <span id="status-message" class="message">Ready</span>
 </div>
 <div class="container">
@@ -20,28 +22,28 @@
         <button type="button" class="secondary small" data-action="logout">Sign out</button>
     </div>
     <h1>📹 Stream Viewer Control</h1>
-    <p class="subtitle">Multi-camera management with tour mode. The access code is shown on the device.</p>
 
     <div class="section">
-        <h2>🔍 Discover Cameras</h2>
+        <div class="discover-head">
+            <h2>🔍 Discover Cameras</h2>
+            <label for="server-url">go2rtc Server URL</label>
+        </div>
         <div class="inline-row">
-            <div class="form-group">
-                <label for="server-url">go2rtc Server URL</label>
-                <div class="url-input-wrapper">
-                    <input type="text" id="server-url" placeholder="http://192.168.1.100:1984" value="">
-                    <button id="removeGo2rtcUrlBtn" type="button" class="danger small hidden" data-action="remove-url">Remove</button>
-                </div>
-            </div>
             <button type="button" data-action="discover">🔍 Discover</button>
+            <div class="form-group">
+                <input type="text" id="server-url" placeholder="http://192.168.1.100:1984" value="">
+            </div>
+            <button id="removeGo2rtcUrlBtn" type="button" class="danger small hidden" data-action="remove-url" aria-label="Remove the saved go2rtc server URL" title="Remove the saved go2rtc server URL">🗑️</button>
         </div>
         <div id="discover-status" class="discover-status"></div>
     </div>
 
     <div class="section">
         <div class="header-row">
-            <div>
-                <h2 class="title-inline">📋 Camera List</h2>
+            <div class="list-title">
+                <span class="list-icon" aria-hidden="true">📋</span>
                 <span class="info-badge" id="camera-count">0</span>
+                <h2>Camera List</h2>
             </div>
             <button id="clear-all-btn" type="button" class="danger small" data-action="clear-all">🗑️ Clear All</button>
         </div>
@@ -53,62 +55,57 @@
         </div>
     </div>
 
-    <div class="section">
-        <h2>⏱️ Tour Settings</h2>
-        <div class="form-group">
-            <label for="tour-duration">Duration per camera (seconds)</label>
-            <input type="number" id="tour-duration" value="60" min="5" max="600" step="5">
+    <div class="section-pair">
+        <div class="section">
+            <h2>⏱️ Tour Settings</h2>
+            <div class="form-group">
+                <label for="tour-duration">Change Interval</label>
+                <input type="number" id="tour-duration" value="60" min="5" max="600" step="5" title="Seconds per camera">
+            </div>
         </div>
-        <div class="hint">💡 Recommended: 30-120 seconds for smooth transitions</div>
-        <div class="hint" id="tour-state">No tour is running</div>
+
+        <div class="section">
+            <h2>🛡️ Burn-In Protection</h2>
+            <div class="form-group">
+                <label class="check-label" for="burn-in-toggle">
+                    <input type="checkbox" id="burn-in-toggle">
+                    <span>Enable screen blanking (1 min every 2 hours)</span>
+                </label>
+            </div>
+        </div>
     </div>
 
     <div class="section">
         <h2>🎞️ Playback</h2>
-        <div class="hint" id="now-playing">Nothing is playing</div>
-        <div class="form-group hint-top">
-            <label for="player-select">Player</label>
-            <select id="player-select">
-                <option value="webview">WebView (default)</option>
-                <option value="media3">Media3 (RTSP, experimental)</option>
-            </select>
-        </div>
-        <div class="form-group">
-            <label class="check-label" for="low-power-toggle">
+        <div class="tile-row">
+            <div class="tile">
+                <span class="tile-label">Now playing</span>
+                <div class="tile-value" id="now-playing">Nothing playing</div>
+            </div>
+            <div class="tile">
+                <label class="tile-label" for="player-select">Player</label>
+                <select id="player-select">
+                    <option value="webview">WebView (default)</option>
+                    <option value="media3">Media3 (RTSP, experimental)</option>
+                </select>
+            </div>
+            <label class="tile check-label" for="low-power-toggle">
                 <input type="checkbox" id="low-power-toggle">
                 <span>Low-power mode</span>
             </label>
         </div>
         <div class="hint">💡 A change applies to the next camera that starts. Media3 needs go2rtc's RTSP port (8554) to be reachable from the device.</div>
         <div class="hint" id="player-note"></div>
-        <dl class="metrics" id="metrics"></dl>
-    </div>
-
-    <div class="section">
-        <h2>🛡️ Burn-In Protection</h2>
-        <div class="form-group">
-            <label class="check-label" for="burn-in-toggle">
-                <input type="checkbox" id="burn-in-toggle">
-                <span>Enable screen blanking (1 min every 2 hours)</span>
-            </label>
-        </div>
-        <div class="hint hint-top">
-            💡 Prevents LCD image retention by periodically resting the display. Automatically resumes after 1 minute.
-        </div>
-        <div id="burn-in-status"></div>
+        <dl class="metrics hidden" id="metrics"></dl>
     </div>
 
     <div class="section">
         <h2>📋 Device Logs</h2>
         <div class="button-row">
             <button type="button" class="secondary" data-action="toggle-logs">👁️ View Logs</button>
-            <button type="button" class="secondary" data-action="pause-logs">⏸️ Pause Updates</button>
+            <button type="button" id="pause-logs-btn" class="secondary" data-action="pause-logs">⏸️ Pause Updates</button>
             <button type="button" class="secondary" data-action="copy-logs">📋 Copy Logs</button>
             <button type="button" class="secondary" data-action="download-logs">💾 Download</button>
-        </div>
-        <div class="log-controls hidden" id="log-controls">
-            <span class="status-indicator" id="log-status">● Live</span>
-            <span class="log-hint">Select text to auto-pause</span>
         </div>
         <div id="logs">
             <div id="logs-content">Loading logs...</div>

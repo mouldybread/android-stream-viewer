@@ -12,6 +12,7 @@
     var ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
     var MAX_TEXT = 128;
     var PROTOCOL_LABELS = { mse: 'MSE', webrtc: 'WebRTC' };
+    var HANDLE_DESCRIPTION = 'Move this camera. Drag it, or press the up or down arrow key';
 
     // Matches the server's rule for camera ids: letters, digits, underscore and hyphen, 64 at most.
     function newCameraId(cryptoObj) {
@@ -153,33 +154,40 @@
     }
 
     // Builds one camera row from text nodes and attributes only, never from HTML strings.
-    function buildCameraItem(doc, cam, webrtcSupported) {
+    // The row is not draggable itself: the handle at its left edge is how a camera is moved.
+    // `playing` is true when this camera is on the screen and playing: its play button then
+    // becomes a pause button.
+    function buildCameraItem(doc, cam, webrtcSupported, playing) {
         var item = make(doc, 'li', 'camera-item' + (cam.enabled ? '' : ' disabled'));
-        item.setAttribute('draggable', 'true');
-        item.setAttribute('data-id', String(cam.id));
+        var id = String(cam.id);
+        item.setAttribute('data-id', id);
 
+        var main = make(doc, 'div', 'camera-main');
+        main.appendChild(actionButton(doc, 'drag-handle', '\u22EE\u22EE', 'drag', id, HANDLE_DESCRIPTION));
         var info = make(doc, 'div', 'camera-info');
         info.appendChild(make(doc, 'h3', '', cam.name));
         info.appendChild(make(doc, 'p', '', 'Stream: ' + cam.streamName + ' | ' + (cam.enabled ? '\u2713 Enabled' : '\u2717 Disabled')));
-        item.appendChild(info);
+        main.appendChild(info);
+        item.appendChild(main);
 
         var controls = make(doc, 'div', 'camera-controls');
         var selector = make(doc, 'div', 'protocol-selector');
         protocolsFor(webrtcSupported).forEach(function (protocol) {
             var button = make(doc, 'button', cam.protocol === protocol ? 'active' : '', PROTOCOL_LABELS[protocol]);
             button.setAttribute('data-action', 'protocol');
-            button.setAttribute('data-id', String(cam.id));
+            button.setAttribute('data-id', id);
             button.setAttribute('data-protocol', protocol);
             selector.appendChild(button);
         });
         controls.appendChild(selector);
 
         var actions = make(doc, 'div', 'camera-actions');
-        var id = String(cam.id);
-        actions.appendChild(actionButton(doc, 'secondary', '\u25B2', 'move-up', id, 'Move up'));
-        actions.appendChild(actionButton(doc, 'secondary', '\u25BC', 'move-down', id, 'Move down'));
-        actions.appendChild(actionButton(doc, 'success', '\u25B6\uFE0F', 'test', id, 'Show this camera on the TV'));
-        actions.appendChild(actionButton(doc, 'secondary', cam.enabled ? '\u23F8\uFE0F' : '\u25B6\uFE0F', 'toggle', id,
+        if (playing) {
+            actions.appendChild(actionButton(doc, 'secondary', '\u23F8\uFE0F', 'pause', id, 'Pause: stop showing this camera on the TV'));
+        } else {
+            actions.appendChild(actionButton(doc, 'success', '\u25B6\uFE0F', 'test', id, 'Show this camera on the TV'));
+        }
+        actions.appendChild(actionButton(doc, 'secondary', cam.enabled ? '\uD83D\uDEAB' : '\u2705', 'toggle', id,
             cam.enabled ? 'Disable this camera' : 'Enable this camera'));
         actions.appendChild(actionButton(doc, 'danger', '\uD83D\uDDD1\uFE0F', 'delete', id, 'Delete this camera'));
         controls.appendChild(actions);
