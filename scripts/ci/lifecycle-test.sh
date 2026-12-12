@@ -218,13 +218,19 @@ lifecycle_process_death_and_queue() {
     queue_and_open_screen
 }
 
+# True when the app reaches the fake go2rtc: the same path a play command takes. Right after a
+# boot the emulator's network can need half a minute before it does (connect failed: ENETUNREACH).
+go2rtc_reachable() {
+    [ "$(post_json /api/discover "{\"serverUrl\": \"$GO2RTC\"}")" = "200" ]
+}
+
 # ---- reboot with the screen never opened ----
 lifecycle_reboot() {
     if ! launch; then
         fail "the app did not start before the reboot"
         return
     fi
-    local boot_before boot_after booted t0=$SECONDS end
+    local boot_before boot_after booted t0=$SECONDS end t_net
     boot_before=$(adb shell cat /proc/sys/kernel/random/boot_id 2> /dev/null | tr -d '\r')
     adb reboot
     end=$((SECONDS + 420))
@@ -253,6 +259,13 @@ lifecycle_reboot() {
     fi
     http "${AUTH[@]}" "$BASE/api/status" > /dev/null
     expect "no screen is open after the reboot" false "$(json displayAttached)"
+    t_net=$SECONDS
+    if wait_until 120 go2rtc_reachable; then
+        pass "the emulator reaches the fake go2rtc again ($((SECONDS - t_net)) s after the server answered)"
+    else
+        fail "the emulator did not reach the fake go2rtc within 120 s after the reboot"
+        return
+    fi
     queue_and_open_screen
     restart_without_screen || return
     intent_opens_screen
