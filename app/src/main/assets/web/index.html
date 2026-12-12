@@ -23,21 +23,6 @@
     <h1>📹 Stream Viewer Control</h1>
 
     <div class="section">
-        <div class="discover-head">
-            <h2>🔍 Discover Cameras</h2>
-            <label for="server-url">go2rtc Server URL</label>
-        </div>
-        <div class="inline-row">
-            <button type="button" data-action="discover">🔍 Discover</button>
-            <div class="form-group">
-                <input type="text" id="server-url" placeholder="http://192.168.1.100:1984" value="">
-            </div>
-            <button id="removeGo2rtcUrlBtn" type="button" class="danger small hidden" data-action="remove-url" aria-label="Remove the saved go2rtc server URL" title="Remove the saved go2rtc server URL">🗑️</button>
-        </div>
-        <div id="discover-status" class="discover-status"></div>
-    </div>
-
-    <div class="section">
         <div class="header-row">
             <div class="list-title">
                 <span class="list-icon" aria-hidden="true">📋</span>
@@ -51,6 +36,21 @@
             <button type="button" data-action="show-add">➕ Add Camera</button>
             <button type="button" id="tour-toggle-btn" class="success" data-action="toggle-tour">▶️ Start Tour</button>
         </div>
+    </div>
+
+    <div class="section">
+        <div class="discover-head">
+            <h2>🔍 Discover Cameras</h2>
+            <label for="server-url">go2rtc Server URL</label>
+        </div>
+        <div class="inline-row">
+            <button type="button" data-action="discover">🔍 Discover</button>
+            <div class="form-group">
+                <input type="text" id="server-url" placeholder="http://192.168.1.100:1984" value="">
+            </div>
+            <button id="removeGo2rtcUrlBtn" type="button" class="danger small hidden" data-action="remove-url" aria-label="Remove the saved go2rtc server URL" title="Remove the saved go2rtc server URL">🗑️</button>
+        </div>
+        <div id="discover-status" class="discover-status"></div>
     </div>
 
     <div class="section">

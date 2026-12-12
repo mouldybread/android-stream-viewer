@@ -190,9 +190,10 @@ button.drag-handle:active { cursor: grabbing; transform: none; }
 .log-controls .status-indicator { padding: 5px 10px; border-radius: 5px; font-size: 11px; background: var(--btn-success); color: var(--btn-text); }
 .log-controls .status-indicator.paused { background: var(--btn2); }
 .log-hint { color: var(--muted); font-size: 12px; }
-.inline-row { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; }
+.inline-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .inline-row .form-group { flex: 1; margin-bottom: 0; min-width: 200px; }
-#removeGo2rtcUrlBtn { flex-shrink: 0; white-space: nowrap; }
+.inline-row button, .inline-row input { height: 40px; }
+#removeGo2rtcUrlBtn { flex-shrink: 0; white-space: nowrap; padding: 0 14px; font-size: 14px; }
 .discover-status { margin-top: 10px; color: var(--muted); font-size: 13px; }
 .hint { color: var(--muted); font-size: 12px; margin-top: 5px; }
 .hint-top { margin-top: 10px; }
