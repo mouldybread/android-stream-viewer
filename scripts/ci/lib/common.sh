@@ -234,6 +234,11 @@ media3_log() {
     adb logcat -d -s Media3Player:V ExoPlayerImplInternal:V RtspClient:V RtspMediaPeriod:V 2> /dev/null
 }
 
+# True when the app has written the go2rtc address to its preferences file.
+prefs_has_url() {
+    adb shell "run-as $PKG cat shared_prefs/app_prefs.xml" 2> /dev/null | grep -q go2rtc_server_url
+}
+
 # What the app saved: the files in shared_prefs, the whole app_prefs.xml (the go2rtc address is
 # one key in it), and what the server log says about the saved address.
 prefs_dump() {
@@ -329,6 +334,11 @@ prepare_app() { # apk
     body_has "discover lists cam1" 'cam1'
     body_has "discover lists cam2" 'cam2'
     body_lacks "discover returns no source URL" 'rtsp://'
+    if wait_until 20 prefs_has_url; then
+        pass "the go2rtc address is saved on the device"
+    else
+        fail "the go2rtc address was not saved on the device"
+    fi
     expect "save the cameras" 200 "$(post_json /api/cameras "$CAMERAS")"
     expect "an unknown player is refused" 400 "$(post_json /api/settings '{"player": "vlc"}')"
     body_has "the error names the player field" 'player'

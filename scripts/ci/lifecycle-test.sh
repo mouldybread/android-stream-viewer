@@ -125,6 +125,18 @@ lifecycle_force_stop() {
     fi
 }
 
+# What the system did with the service after a kill: printed when the server does not come back.
+after_kill_diagnostics() {
+    echo "---- after the kill ----"
+    echo "app pid: $(app_pid)"
+    adb shell "dumpsys activity services $PKG" 2> /dev/null | head -n 60
+    adb shell dumpsys notification --noredact 2> /dev/null | grep -m3 'android.text'
+    echo "port 9090 in /proc/net/tcp:"
+    adb shell "cat /proc/net/tcp /proc/net/tcp6" 2> /dev/null | tr -d '\r' | grep -i ':2382 ' || echo "none"
+    adb logcat -d -b events 2> /dev/null | grep -E 'am_proc_start|am_create_service|am_destroy_service|am_proc_died|am_crash|am_kill' | grep -F "$PKG" | tail -n 30
+    adb logcat -d -s AndroidWebServer:V StreamViewerService:V ServerSupervisor:V 2> /dev/null | tail -n 40
+}
+
 # Kills the app process and waits for the sticky service to come back without a screen. The shell
 # cannot do it on every Android (run-as kill -9 fails on API 29: unknown pid), so the debug build
 # kills its own process when it is started with --ez debug_kill_process true.
@@ -142,6 +154,7 @@ restart_without_screen() {
         pass "the service restarted by itself after the process was killed (pid $before to $after)"
     else
         fail "the server did not come back after the process was killed"
+        after_kill_diagnostics
         return 1
     fi
     http "${AUTH[@]}" "$BASE/api/status" > /dev/null
