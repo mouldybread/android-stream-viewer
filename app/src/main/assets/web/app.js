@@ -11,6 +11,8 @@
     var deleteTimer = null;
     var clearArmed = false;
     var clearTimer = null;
+    var urlArmed = false;
+    var urlTimer = null;
     var allowDuplicate = false;
     var modalOpener = null;
     var loggedOut = false;
@@ -349,7 +351,27 @@
         actions.clearAll();
     }
 
+    function disarmRemoveUrl() {
+        urlArmed = false;
+        clearTimeout(urlTimer);
+        var button = byId('removeGo2rtcUrlBtn');
+        button.textContent = '\uD83D\uDDD1\uFE0F';
+        button.classList.remove('armed');
+    }
+
+    // The first press arms the trash button, the second press within three seconds removes the URL.
     function removeGo2rtcUrl() {
+        if (!urlArmed) {
+            urlArmed = true;
+            var button = byId('removeGo2rtcUrlBtn');
+            button.textContent = '\u26A0\uFE0F';
+            button.classList.add('armed');
+            clearTimeout(urlTimer);
+            urlTimer = setTimeout(disarmRemoveUrl, 3000);
+            report('\u26A0\uFE0F Press the trash button again to remove the go2rtc server URL', 'warn');
+            return;
+        }
+        disarmRemoveUrl();
         localStorage.removeItem('go2rtcServerUrl');
         serverUrl = '';
         var input = byId('server-url');
