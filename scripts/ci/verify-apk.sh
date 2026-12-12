@@ -36,15 +36,17 @@ if [ -z "$tools" ] || [ ! -x "$tools/apksigner" ] || [ ! -x "$tools/aapt2" ]; th
 fi
 
 certs=$("$tools/apksigner" verify --print-certs "$apk") || fail "apksigner rejected $apk"
-# One signer prints one SHA-256 line, whatever the label ("Signer #1" or "Signer (minSdkVersion=...)").
-digest_re='^Signer .*certificate SHA-256 digest: '
-signers=$(grep -cE "$digest_re" <<<"$certs" || true)
+# The label differs between versions ("Signer #1", "Signer (minSdkVersion=...)", "V2 Signer:"), and
+# an APK signed with several schemes prints one line per scheme. Count distinct certificates.
+digest_re='^(V[0-9.]+ )?Signer.*certificate SHA-256 digest: '
+digests=$(sed -nE "s/${digest_re}//p" <<<"$certs" | tr -d ' \r' | tr 'A-F' 'a-f' | sort -u)
+signers=$(grep -c . <<<"$digests" || true)
 if [ "$signers" -ne 1 ]; then
     echo "apksigner (build tools ${tools##*/}) printed:"
     echo "$certs"
     fail "Expected one signer, found $signers"
 fi
-actual=$(sed -nE "s/${digest_re}//p" <<<"$certs" | tr -d ' \r' | tr 'A-F' 'a-f')
+actual=$digests
 if [ "$actual" != "$expected" ]; then
     fail "Signing certificate $actual is not the expected $expected"
 fi
