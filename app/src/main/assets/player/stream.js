@@ -220,7 +220,7 @@
         function bridge(name, arg) {
             try {
                 var android = env.bridge;
-                if (android && typeof android[name] === 'function') android[name](arg);
+                if (android && typeof android[name] === 'function') { if (arg === undefined) android[name](); else android[name](arg); }
             } catch (e) {
                 log('Bridge ' + name + ' failed: ' + e.message);
             }
