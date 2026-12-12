@@ -102,7 +102,7 @@ scenario_unplugged() {
         fail "Media3 did not start before the unplug"
         return
     fi
-    local t0 t1 waited attempts
+    local t0 t1 waited attempts all_attempts
     t0=$(date +%s)
     fake unplug cam1
     if wait_until 120 status_is playback.player webview; then
@@ -118,8 +118,12 @@ scenario_unplugged() {
     http "${AUTH[@]}" "$BASE/api/logs" > /dev/null
     body_has "the switch is in the log" 'Media3 failed for cam1'
 
-    attempts=$(rtsp_attempts "$t0")
-    echo "RTSP connection attempts, seconds after the unplug: ${attempts:-none}"
+    # The mediamtx log has whole seconds, so a connection that was opened just before the unplug
+    # (a second one from the player's own start) shows up as -1 or 0. A retry is never earlier than
+    # about 5 s after the unplug, so anything under 3 s is not a retry.
+    all_attempts=$(rtsp_attempts "$t0")
+    attempts=$(tr ' ' '\n' <<< "$all_attempts" | awk '$1 != "" && $1 >= 3 { printf "%s ", $1 }' | sed 's/ $//')
+    echo "RTSP connection attempts, seconds after the unplug: ${attempts:-none} (all, including any from before the unplug: ${all_attempts:-none})"
     set -- $attempts
     if [ "$#" -ge 2 ] && [ "$1" -ge 4 ] && [ "$1" -le 30 ] && [ $(($2 - $1)) -ge 9 ]; then
         pass "the retries slowed down (first after $1 s, the next $(($2 - $1)) s later)"
