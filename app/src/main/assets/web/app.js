@@ -599,9 +599,7 @@
     function toggleLogs() {
         logsVisible = !logsVisible;
         var box = byId('logs');
-        var controls = byId('log-controls');
         box.classList.toggle('visible', logsVisible);
-        setHidden(controls, !logsVisible);
         if (logsVisible) {
             byId('logs-content').textContent = loadPersistedLogs() + 'Loading...';
             if (!logsPaused) logLoop.start();
@@ -610,12 +608,12 @@
         }
     }
 
+    // One button: it reads "Pause Updates" while the log is live and "Resume Updates" while it is paused.
     function toggleLogPause() {
         logsPaused = !logsPaused;
-        var indicator = byId('log-status');
+        var button = byId('pause-logs-btn');
         var box = byId('logs');
-        indicator.textContent = logsPaused ? '\u23F8 Paused' : '\u25CF Live';
-        indicator.classList.toggle('paused', logsPaused);
+        button.textContent = logsPaused ? '\u25B6\uFE0F Resume Updates' : '\u23F8\uFE0F Pause Updates';
         box.classList.toggle('paused', logsPaused);
         if (logsPaused) {
             logLoop.stop();

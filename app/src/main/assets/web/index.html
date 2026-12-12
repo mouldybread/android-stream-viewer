@@ -103,13 +103,9 @@
         <h2>📋 Device Logs</h2>
         <div class="button-row">
             <button type="button" class="secondary" data-action="toggle-logs">👁️ View Logs</button>
-            <button type="button" class="secondary" data-action="pause-logs">⏸️ Pause Updates</button>
+            <button type="button" id="pause-logs-btn" class="secondary" data-action="pause-logs">⏸️ Pause Updates</button>
             <button type="button" class="secondary" data-action="copy-logs">📋 Copy Logs</button>
             <button type="button" class="secondary" data-action="download-logs">💾 Download</button>
-        </div>
-        <div class="log-controls hidden" id="log-controls">
-            <span class="status-indicator" id="log-status">● Live</span>
-            <span class="log-hint">Select text to auto-pause</span>
         </div>
         <div id="logs">
             <div id="logs-content">Loading logs...</div>
