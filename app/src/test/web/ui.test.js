@@ -74,11 +74,11 @@ test('camera text and ids never become markup', () => {
     assert.equal(item.attributes['data-id'], hostile.id);
 });
 
-test('camera row has the five actions and a protocol button per protocol', () => {
+test('camera row has a drag handle, three actions and a protocol button per protocol', () => {
     const cam = { id: 'cam-1', name: 'Front', streamName: 'front', enabled: true, protocol: 'webrtc' };
     const nodes = collect(SV.buildCameraItem(fakeDoc(), cam, true));
     const actions = nodes.map((n) => n.attributes['data-action']).filter(Boolean);
-    assert.deepEqual(actions.sort(), ['delete', 'move-down', 'move-up', 'protocol', 'protocol', 'test', 'toggle']);
+    assert.deepEqual(actions.sort(), ['delete', 'drag', 'protocol', 'protocol', 'test', 'toggle']);
     const active = nodes.filter((n) => n.tagName === 'BUTTON' && n.className === 'active');
     assert.equal(active.length, 1);
     assert.equal(active[0].attributes['data-protocol'], 'webrtc');
@@ -88,11 +88,31 @@ test('every camera button says what it does, for a screen reader and a tooltip',
     const cam = { id: 'cam-1', name: 'Front', streamName: 'front', enabled: true, protocol: 'mse' };
     const buttons = collect(SV.buildCameraItem(fakeDoc(), cam, true))
         .filter((n) => n.tagName === 'BUTTON' && n.attributes['data-action'] !== 'protocol');
-    assert.equal(buttons.length, 5);
+    assert.equal(buttons.length, 4);
     for (const b of buttons) {
         assert.ok(b.attributes['aria-label'], b.attributes['data-action'] + ' has no aria-label');
         assert.equal(b.attributes['aria-label'], b.attributes.title);
     }
+});
+
+test('a camera is moved by its handle, not by dragging the whole row', () => {
+    const cam = { id: 'cam-1', name: 'Front', streamName: 'front', enabled: true, protocol: 'mse' };
+    const item = SV.buildCameraItem(fakeDoc(), cam, true);
+    assert.equal(item.attributes.draggable, undefined);
+    const handle = collect(item).find((n) => n.className === 'drag-handle');
+    assert.ok(handle, 'the row has no drag handle');
+    assert.equal(handle.tagName, 'BUTTON');
+    assert.equal(handle.attributes['data-id'], 'cam-1');
+    assert.match(handle.attributes['aria-label'], /arrow/);
+});
+
+test('the handle works with a pointer and with the arrow keys', () => {
+    const app = read('app.js');
+    for (const word of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'ArrowUp', 'ArrowDown']) {
+        assert.ok(app.includes(word), 'app.js does not handle ' + word);
+    }
+    assert.ok(!/dragstart|dataTransfer/.test(app), 'the old whole-row drag code is still there');
+    assert.match(read('style.css'), /button\.drag-handle\s*\{[^}]*touch-action:\s*none/);
 });
 
 test('without WebRTC support only MSE is offered', () => {

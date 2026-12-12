@@ -14,6 +14,7 @@
     var allowDuplicate = false;
     var modalOpener = null;
     var loggedOut = false;
+    var dragState = null;
 
     var logsVisible = false;
     var logsPaused = false;
@@ -126,6 +127,11 @@
 
     // Redraws only when the list changed, so a focused button or an open field is left alone.
     function renderCameras(list) {
+        // A redraw would replace the row being held. The next update draws the list instead.
+        if (dragState) {
+            renderedKey = null;
+            return;
+        }
         var key = SV.cameraKey(list);
         cameras = SV.sortCameras(list);
         byId('camera-count').textContent = String(cameras.length);
@@ -144,7 +150,6 @@
         cameras.forEach(function (cam) {
             listNode.appendChild(SV.buildCameraItem(document, cam, webrtcSupported));
         });
-        setupDragAndDrop();
         applyArmedDelete();
         restoreFocus(focusKey);
     }
@@ -227,27 +232,77 @@
 
     // ---- Camera list ----
 
-    function setupDragAndDrop() {
-        var items = document.querySelectorAll('.camera-item');
-        var draggedItem = null;
-        items.forEach(function (item) {
-            item.addEventListener('dragstart', function (e) {
-                draggedItem = this;
-                this.classList.add('dragging');
-                e.dataTransfer.effectAllowed = 'move';
-            });
-            item.addEventListener('dragend', function () { this.classList.remove('dragging'); });
-            item.addEventListener('dragover', function (e) {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-            });
-            item.addEventListener('drop', function (e) {
-                e.preventDefault();
-                if (draggedItem && draggedItem !== this) {
-                    actions.reorder(draggedItem.getAttribute('data-id'), this.getAttribute('data-id'));
-                }
-            });
-        });
+    // Reordering: drag the handle at the left of a row with a mouse, a finger or a pen, or press
+    // the Up or Down arrow key while the handle has focus. The drop line shows where the camera
+    // lands: below the row it is dropped on when moving down, above it when moving up.
+
+    var DRAG_EDGE_PX = 100;
+    var DRAG_SCROLL_PX = 16;
+
+    function rowAt(x, y) {
+        var node = document.elementFromPoint(x, y);
+        return node && node.closest ? node.closest('.camera-item') : null;
+    }
+
+    function clearDropMarks() {
+        var marked = byId('camera-list').querySelectorAll('.drop-before, .drop-after');
+        for (var i = 0; i < marked.length; i++) {
+            marked[i].classList.remove('drop-before', 'drop-after');
+        }
+    }
+
+    function indexOfCamera(id) {
+        return cameras.findIndex(function (c) { return c.id === id; });
+    }
+
+    function startDrag(event) {
+        var handle = event.target && event.target.closest ? event.target.closest('.drag-handle') : null;
+        if (!handle || dragState || event.button > 0) return;
+        var row = handle.closest('.camera-item');
+        if (!row) return;
+        event.preventDefault();
+        try {
+            handle.setPointerCapture(event.pointerId);
+        } catch (e) {
+            // Without capture the drag still works while the pointer stays over the list.
+        }
+        dragState = { id: row.getAttribute('data-id'), row: row, pointerId: event.pointerId, targetId: null };
+        row.classList.add('dragging');
+    }
+
+    function moveDrag(event) {
+        if (!dragState || event.pointerId !== dragState.pointerId) return;
+        if (event.clientY < DRAG_EDGE_PX) {
+            window.scrollBy(0, -DRAG_SCROLL_PX);
+        } else if (event.clientY > window.innerHeight - DRAG_EDGE_PX) {
+            window.scrollBy(0, DRAG_SCROLL_PX);
+        }
+        clearDropMarks();
+        dragState.targetId = null;
+        var row = rowAt(event.clientX, event.clientY);
+        if (!row || row === dragState.row) return;
+        var targetId = row.getAttribute('data-id');
+        var below = indexOfCamera(targetId) > indexOfCamera(dragState.id);
+        row.classList.add(below ? 'drop-after' : 'drop-before');
+        dragState.targetId = targetId;
+    }
+
+    function finishDrag(event, drop) {
+        if (!dragState || event.pointerId !== dragState.pointerId) return;
+        var finished = dragState;
+        finished.row.classList.remove('dragging');
+        clearDropMarks();
+        dragState = null;
+        if (drop && finished.targetId) actions.reorder(finished.id, finished.targetId);
+    }
+
+    function handleKey(event) {
+        var handle = event.target && event.target.closest ? event.target.closest('.drag-handle') : null;
+        if (!handle) return;
+        var direction = event.key === 'ArrowUp' ? -1 : (event.key === 'ArrowDown' ? 1 : 0);
+        if (!direction) return;
+        event.preventDefault();
+        actions.moveCamera(handle.getAttribute('data-id'), direction);
     }
 
     function disarmDelete() {
@@ -573,11 +628,18 @@
             case 'test': testCamera(id); break;
             case 'toggle': actions.toggleCamera(id); break;
             case 'delete': deleteCamera(id); break;
-            case 'move-up': actions.moveCamera(id, -1); break;
-            case 'move-down': actions.moveCamera(id, 1); break;
+            case 'drag': break; // the pointer and key handlers below move the camera, not a click
             default: break;
         }
     });
+
+    var cameraList = byId('camera-list');
+    cameraList.addEventListener('pointerdown', startDrag);
+    cameraList.addEventListener('pointermove', moveDrag);
+    cameraList.addEventListener('pointerup', function (event) { finishDrag(event, true); });
+    cameraList.addEventListener('pointercancel', function (event) { finishDrag(event, false); });
+    cameraList.addEventListener('lostpointercapture', function (event) { finishDrag(event, false); });
+    cameraList.addEventListener('keydown', handleKey);
 
     byId('burn-in-toggle').addEventListener('change', toggleBurnIn);
     byId('player-select').addEventListener('change', function () { saveSettings({ player: this.value }); });

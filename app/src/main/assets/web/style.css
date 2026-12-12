@@ -149,11 +149,21 @@ button.small { padding: 5px 10px; font-size: 12px; }
 .camera-item {
     background: var(--surface-alt); padding: 15px; margin-bottom: 10px; border-radius: 5px;
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    border: 2px solid transparent; transition: border-color 0.2s, transform 0.1s;
+    border: 2px solid transparent; transition: border-color 0.2s;
 }
 .camera-item:hover, .camera-item:focus-within { border-color: var(--accent); }
 .camera-item.disabled { opacity: 0.6; }
-.camera-item.dragging { opacity: 0.3; transform: scale(0.95); }
+.camera-item.dragging { opacity: 0.6; border-color: var(--accent); }
+.camera-item.drop-before { box-shadow: 0 -4px 0 0 var(--accent); }
+.camera-item.drop-after { box-shadow: 0 4px 0 0 var(--accent); }
+.camera-main { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
+button.drag-handle {
+    flex-shrink: 0; min-width: 36px; min-height: 40px; padding: 6px 4px;
+    background: transparent; color: var(--muted); font-size: 20px; line-height: 1; letter-spacing: -2px;
+    cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
+}
+button.drag-handle:hover, button.drag-handle:focus-visible { background: var(--surface); color: var(--text); }
+button.drag-handle:active { cursor: grabbing; transform: none; }
 .camera-info { flex: 1; min-width: 0; }
 .camera-info h3 { font-size: 16px; margin-bottom: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .camera-info p { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -210,6 +220,7 @@ input[type="checkbox"] { cursor: pointer; }
     .button-row { flex-direction: column; }
     .button-row button { width: 100%; }
     .camera-item { flex-direction: column; align-items: flex-start; }
+    .camera-main { width: 100%; }
     .camera-controls { width: 100%; flex-direction: column; align-items: flex-start; }
     .camera-actions { width: 100%; justify-content: flex-end; }
     .status-bar .message { text-align: left; }
