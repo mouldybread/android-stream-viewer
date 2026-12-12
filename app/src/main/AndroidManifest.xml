@@ -69,5 +69,10 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
             </intent-filter>
         </receiver>
+
+        <!-- The alarm that starts the service again after a process kill (see ServiceWatchdog) -->
+        <receiver
+            android:name=".service.WatchdogReceiver"
+            android:exported="false"/>
     </application>
 </manifest>

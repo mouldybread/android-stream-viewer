@@ -27,12 +27,14 @@ import fi.iki.elonen.NanoHTTPD
  * Owns the web server so the API keeps answering when the screen is closed and after a reboot.
  * A [ServerSupervisor] keeps the server alive: every start, the 60 second check and every retry
  * call its reconcile(). The Activity is only a screen that attaches to [ServerHolder.display].
+ * [ServiceWatchdog] starts the service again when the system stopped it after a process kill.
  */
 class StreamViewerService : Service() {
     private val tag = "StreamViewerService"
     private val handler = Handler(Looper.getMainLooper())
     private var statusText = "Starting the web server"
     private var periodicCheck: Runnable? = null
+    private var destroyed = false
     private lateinit var supervisor: ServerSupervisor
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -47,17 +49,24 @@ class StreamViewerService : Service() {
             prepare = { promoteToForeground() },
             startServer = { startServer() },
             onState = { onSupervisorState(it) },
-            onGiveUp = { stopSelf() }
+            onGiveUp = {
+                ServiceWatchdog.cancel(applicationContext)
+                stopSelf()
+            }
         )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ServiceWatchdog.arm(applicationContext)
         supervisor.reconcile()
         schedulePeriodicCheck()
         return if (supervisor.isShutDown) START_NOT_STICKY else START_STICKY
     }
 
     override fun onDestroy() {
+        // Set first: shutdown() reports Stopped, and a notification posted now would stay behind
+        // when the system stops a service that never reached the foreground.
+        destroyed = true
         periodicCheck?.let { handler.removeCallbacks(it) }
         periodicCheck = null
         ServerHolder.display.onNeedDisplay = {}
@@ -122,6 +131,7 @@ class StreamViewerService : Service() {
                 "Port ${ServerHolder.PORT} is not available. Retry ${state.attempt} in ${state.delaySeconds} s"
             is SupervisorState.Failed -> "The web server could not start. It tries again every minute."
         }
+        if (destroyed) return
         try {
             getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, buildNotification())
         } catch (e: Exception) {
