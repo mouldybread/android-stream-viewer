@@ -9,6 +9,13 @@
 }(typeof self !== 'undefined' ? self : this, function (SV) {
     'use strict';
 
+    // A new stream name, and a source go2rtc may open. These mirror the device's own checks, so a
+    // typing mistake is caught before anything is sent. Neither message repeats the source: it can
+    // carry the camera's password.
+    var NEW_STREAM_NAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+    var SOURCE_RE = /^(rtsp|rtsps|rtmp|http|https):\/\/\S+$/i;
+    var MAX_SOURCE = 2048;
+
     // Everything the page does to the device. Each action ends with exactly one call to
     // env.report(message, kind), so the status bar shows one message per action, and none of
     // them opens a dialog. A whole-list save always starts from a fresh copy of the device's
@@ -226,6 +233,39 @@
                     }
                     if (added) env.report('\u2713 Added: ' + fields.name, 'success');
                     return { ok: added };
+                });
+            },
+
+            // Creates a stream on go2rtc from a source URL, through the device, and adds the camera.
+            // fields: {name, streamName, source, protocol}. The source can carry the camera's
+            // password: it goes to the device and nowhere else, and no message repeats it.
+            addStream: function (fields) {
+                return run(async function () {
+                    var problem = SV.validateCameraFields(fields.name, fields.streamName);
+                    if (problem) throw new Error(problem);
+                    if (!NEW_STREAM_NAME_RE.test(fields.streamName)) {
+                        throw new Error('A new stream name may only use letters, digits, _, - and . (up to 64)');
+                    }
+                    var source = typeof fields.source === 'string' ? fields.source.trim() : '';
+                    if (!source) throw new Error('Enter the source URL');
+                    if (source.length > MAX_SOURCE || !SOURCE_RE.test(source)) {
+                        throw new Error('The source must start with rtsp://, rtsps://, rtmp://, http:// or https:// and have no spaces');
+                    }
+                    var response = await postJson('/api/add-stream', {
+                        name: fields.name,
+                        streamName: fields.streamName,
+                        source: source,
+                        protocol: fields.protocol === 'webrtc' ? 'webrtc' : 'mse'
+                    });
+                    if (!response.ok) throw await failure(response, 'Could not create the stream');
+                    try {
+                        env.setCameras(await freshCameras());
+                    } catch (error) {
+                        if (error && error.unauthorized) throw error;
+                        // The stream and camera exist on the device; the list refreshes on the next poll.
+                    }
+                    env.report('\u2713 Stream created and added: ' + fields.name, 'success');
+                    return { ok: true };
                 });
             },
 

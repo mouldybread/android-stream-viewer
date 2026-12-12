@@ -120,6 +120,18 @@ Required fields: serverUrl
 curl.exe -X POST -H "X-Access-Code: <CODE>" -H "Content-Type: application/json" -d '{\"serverUrl\": \"http://192.168.1.10:1984\"}' http://<DEVICE_IP>:9090/api/discover
 ```
 
+### POST /api/add-stream
+
+Creates a stream on the saved go2rtc server from a source URL and adds a camera for it. The device asks go2rtc to make the stream (`PUT /api/streams` on the go2rtc server), so a go2rtc address must already be saved (see `POST /api/discover` and `POST /api/save-server-url`). Whether go2rtc keeps the stream after it restarts depends on go2rtc, not on this app.
+
+`source` is an `rtsp://`, `rtsps://`, `rtmp://`, `http://` or `https://` URL with no spaces, up to 2048 characters. Other kinds of source, such as `exec:`, are refused with 400. The source can contain the camera's user name and password. It is sent to go2rtc and nowhere else: it is not saved, not logged and not returned, and no error message repeats it. `streamName` is the name go2rtc will use: letters, digits, `_`, `-` and `.`, up to 64 characters. 400 when go2rtc already has a stream with that name, when no go2rtc address is saved, or when a field is not allowed; 500 when go2rtc cannot be reached or does not accept the stream. `name` is the camera name shown in the list. Optional: `protocol` (`mse`, `webrtc` or `auto`; default `mse`). Returns `id`, `streamName` and `cameraAdded`; `cameraAdded` is false when the list already had a camera for that stream name.
+
+Required fields: name, streamName, source
+
+```powershell
+curl.exe -X POST -H "X-Access-Code: <CODE>" -H "Content-Type: application/json" -d '{\"name\": \"Front door\", \"streamName\": \"frontdoor\", \"source\": \"rtsp://user:pass@192.168.1.20/stream1\"}' http://<DEVICE_IP>:9090/api/add-stream
+```
+
 ### POST /api/save-server-url
 
 Saves the go2rtc address without contacting it.

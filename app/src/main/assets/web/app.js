@@ -14,6 +14,7 @@
     var urlArmed = false;
     var urlTimer = null;
     var allowDuplicate = false;
+    var savingCamera = false;
     var modalOpener = null;
     var loggedOut = false;
     var dragState = null;
@@ -485,26 +486,45 @@
         byId('new-camera-name').focus();
     }
 
+    // Closing the dialog clears every field. The source URL can carry the camera's password, so
+    // it is never kept after the dialog closes.
     function hideAddCamera() {
         byId('add-camera-modal').classList.remove('open');
         byId('new-camera-name').value = '';
         byId('new-camera-stream').value = '';
+        byId('new-camera-source').value = '';
         byId('new-camera-protocol').value = 'mse';
         resetAddButton();
         if (modalOpener && modalOpener.focus) modalOpener.focus();
     }
 
+    // With a source URL the device creates the stream on go2rtc first; without one this adds a
+    // camera for a stream go2rtc already has. A second press while a request runs is ignored.
     async function saveNewCamera() {
-        var result = await actions.addCamera({
-            name: byId('new-camera-name').value.trim(),
-            streamName: byId('new-camera-stream').value.trim(),
-            protocol: byId('new-camera-protocol').value
-        }, { allowDuplicate: allowDuplicate });
-        if (result.ok) {
-            hideAddCamera();
-        } else if (result.duplicate) {
-            allowDuplicate = true;
-            setButton(byId('save-camera-btn'), 'plus', 'Add anyway');
+        if (savingCamera) return;
+        savingCamera = true;
+        try {
+            var fields = {
+                name: byId('new-camera-name').value.trim(),
+                streamName: byId('new-camera-stream').value.trim(),
+                protocol: byId('new-camera-protocol').value
+            };
+            var source = byId('new-camera-source').value.trim();
+            var result;
+            if (source) {
+                fields.source = source;
+                result = await actions.addStream(fields);
+            } else {
+                result = await actions.addCamera(fields, { allowDuplicate: allowDuplicate });
+            }
+            if (result.ok) {
+                hideAddCamera();
+            } else if (result.duplicate) {
+                allowDuplicate = true;
+                setButton(byId('save-camera-btn'), 'plus', 'Add anyway');
+            }
+        } finally {
+            savingCamera = false;
         }
     }
 
@@ -757,6 +777,9 @@
     byId('low-power-toggle').addEventListener('change', function () { saveSettings({ lowPower: this.checked }); });
     byId('new-camera-name').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveNewCamera(); });
     byId('new-camera-stream').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') saveNewCamera();
+    });
+    byId('new-camera-source').addEventListener('keydown', function (e) {
         if (e.key === 'Enter') saveNewCamera();
     });
     byId('new-camera-stream').addEventListener('input', resetAddButton);
