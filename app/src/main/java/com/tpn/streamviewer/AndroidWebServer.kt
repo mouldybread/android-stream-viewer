@@ -175,6 +175,7 @@ class AndroidWebServer(
 
             "POST /api/config" -> streamHandlers.handleStreamConfig(session)
             "POST /api/discover" -> discoveryHandlers.handleDiscoverCameras(session)
+            "POST /api/add-stream" -> discoveryHandlers.handleAddStream(session)
             "POST /api/save-server-url" -> discoveryHandlers.handleSaveServerUrl(session)
             "POST /api/scan-cameras" -> discoveryHandlers.handleScanCameras()
             "GET /api/status" -> streamHandlers.handleGetStatus()

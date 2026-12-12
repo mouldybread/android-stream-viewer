@@ -16,6 +16,7 @@ internal object ApiRoutes {
         "POST /api/camera/{id}/toggle",
         "POST /api/config",
         "POST /api/discover",
+        "POST /api/add-stream",
         "POST /api/save-server-url",
         "POST /api/scan-cameras",
         "GET /api/status",
