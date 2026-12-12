@@ -103,6 +103,18 @@ Android 10 (API 29) or later. **v1.1.6 is the last release for Android 7 to 9**;
 4. Configure go2rtc server URL in web interface
 
 (Or build from source)
+
+## Verifying the download
+
+Each release has the APK and a `.sha256` file, and the APK is attested: GitHub records that this repository's release workflow built it from the tagged commit. To check a download (PowerShell):
+
+```powershell
+Get-FileHash .\StreamViewer-v1.2.0.apk -Algorithm SHA256
+gh attestation verify .\StreamViewer-v1.2.0.apk --repo mouldybread/android-stream-viewer
+```
+
+The hash must match the `.sha256` file. See [docs/releasing.md](docs/releasing.md).
+
 ## Compatible Devices
 
 Tested on Amazon Echo Show 5 & Chromecast with Google TV 4K
@@ -115,7 +127,7 @@ Some devices may struggle with WebRTC. In which case use a lower bitrate/framera
 ./gradlew assembleRelease
 ```
 
-Without the signing variables (`KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` and a keystore file) the release build is unsigned. The version comes from the git tag; `./gradlew printVersion` shows it.
+Without the signing variables (`KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` and a keystore file) the release build is unsigned. The version comes from the git tag; `./gradlew printVersion` shows it. Releases are described in [docs/releasing.md](docs/releasing.md).
 
 ## Credits
 
