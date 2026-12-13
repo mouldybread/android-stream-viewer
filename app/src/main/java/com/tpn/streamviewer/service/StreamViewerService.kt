@@ -17,7 +17,11 @@ import com.tpn.streamviewer.AndroidWebServer
 import com.tpn.streamviewer.MainActivity
 import com.tpn.streamviewer.R
 import com.tpn.streamviewer.data.CameraStore
+import com.tpn.streamviewer.esphome.EsphomeIdentityStore
+import com.tpn.streamviewer.esphome.EsphomeSettings
+import com.tpn.streamviewer.esphome.server.EsphomeServer
 import com.tpn.streamviewer.net.LocalAddress
+import com.tpn.streamviewer.security.PrefsSecretStore
 import com.tpn.streamviewer.supervisor.ManagedServer
 import com.tpn.streamviewer.supervisor.ServerSupervisor
 import com.tpn.streamviewer.supervisor.SupervisorState
@@ -28,6 +32,9 @@ import fi.iki.elonen.NanoHTTPD
  * A [ServerSupervisor] keeps the server alive: every start, the 60 second check and every retry
  * call its reconcile(). The Activity is only a screen that attaches to [ServerHolder.display].
  * [ServiceWatchdog] starts the service again when the system stopped it after a process kill.
+ *
+ * A second [ServerSupervisor] runs the ESPHome API server (#42) the same way. It is switched by
+ * [EsphomeSettings.enabled], which is off by default, so by default it starts nothing.
  */
 class StreamViewerService : Service() {
     private val tag = "StreamViewerService"
@@ -36,6 +43,8 @@ class StreamViewerService : Service() {
     private var periodicCheck: Runnable? = null
     private var destroyed = false
     private lateinit var supervisor: ServerSupervisor
+    private lateinit var esphomeSupervisor: ServerSupervisor
+    private var lastEsphomeState: SupervisorState? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -54,11 +63,28 @@ class StreamViewerService : Service() {
                 stopSelf()
             }
         )
+
+        val secrets = PrefsSecretStore(applicationContext)
+        val esphomeSettings = EsphomeSettings(secrets)
+        esphomeSupervisor = ServerSupervisor(
+            scheduler = HandlerScheduler(handler),
+            isEnabled = { esphomeSettings.enabled },
+            prepare = {},
+            startServer = { startEsphomeServer(secrets) },
+            onState = { state ->
+                // The check runs every minute; only a change is worth a log line.
+                if (state != lastEsphomeState) {
+                    lastEsphomeState = state
+                    Log.i(tag, "ESPHome API: $state")
+                }
+            }
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ServiceWatchdog.arm(applicationContext)
         supervisor.reconcile()
+        esphomeSupervisor.reconcile()
         schedulePeriodicCheck()
         return if (supervisor.isShutDown) START_NOT_STICKY else START_STICKY
     }
@@ -70,6 +96,7 @@ class StreamViewerService : Service() {
         periodicCheck?.let { handler.removeCallbacks(it) }
         periodicCheck = null
         ServerHolder.display.onNeedDisplay = {}
+        esphomeSupervisor.shutdown()
         supervisor.shutdown()
         super.onDestroy()
     }
@@ -77,6 +104,7 @@ class StreamViewerService : Service() {
     private fun schedulePeriodicCheck() {
         val check = periodicCheck ?: Runnable {
             supervisor.reconcile()
+            esphomeSupervisor.reconcile()
             if (!supervisor.isShutDown) {
                 periodicCheck?.let { handler.postDelayed(it, CHECK_INTERVAL_MS) }
             }
@@ -113,6 +141,13 @@ class StreamViewerService : Service() {
             }
         }
     }
+
+    private fun startEsphomeServer(secrets: PrefsSecretStore): ManagedServer =
+        EsphomeServer.start(
+            identity = EsphomeIdentityStore(secrets).identity(),
+            port = EsphomeSettings.PORT,
+            log = { Log.i("EsphomeServer", it) }
+        )
 
     private fun promoteToForeground() {
         val notification = buildNotification()

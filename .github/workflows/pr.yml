@@ -11,10 +11,14 @@ name: PR
 #
 # Lint reports but does not block yet: main has findings and no baseline. The report is an
 # artifact.
+#
+# Pull requests into feature/esphome-integration (#42) run the same checks as pull requests into
+# main, so every checkpoint is built and tested before it is merged. Remove that branch from the
+# list when the integration branch has been merged.
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feature/esphome-integration]
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: [main]
@@ -54,6 +58,16 @@ jobs:
       # gradlew may be committed without the executable bit, so it runs through bash.
       - name: Version rules
         run: bash scripts/ci/test-version-rules.sh
+
+      # The ESPHome API tests (#42) run the real aioesphomeapi client against the server. The
+      # version is pinned here and in docs/design/esphome.md: change them together. A venv keeps
+      # it away from the runner's own Python.
+      - name: Set up the ESPHome test client
+        run: |
+          python3 -m venv "$RUNNER_TEMP/esphome-venv"
+          "$RUNNER_TEMP/esphome-venv/bin/pip" install --quiet "aioesphomeapi==46.34.0"
+          echo "ESPHOME_PYTHON=$RUNNER_TEMP/esphome-venv/bin/python" >> "$GITHUB_ENV"
+          echo "ESPHOME_INTEROP=1" >> "$GITHUB_ENV"
 
       - name: Unit tests
         run: bash ./gradlew --stacktrace :app:testDebugUnitTest
