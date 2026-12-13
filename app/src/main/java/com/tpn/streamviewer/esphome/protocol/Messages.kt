@@ -22,10 +22,15 @@ object MessageIds {
     const val DEVICE_CAPABILITIES_RESPONSE = 150
 }
 
-/** The API version this server reports in its hello (ESPHome api_connection.cpp, read in CP0). */
+/**
+ * The API version this server reports in its hello: the one ESPHome 2026.11.x reports. ESPHome
+ * moved to 1.20 on 5 November 2026 (commit 3de1503, the crash report messages), after the 2026.11
+ * beta was cut on 4 November, so a server that follows 2026.11.3 says 1.19 and does not claim
+ * messages it does not have. See docs/design/esphome.md.
+ */
 object ApiVersion {
     const val MAJOR = 1
-    const val MINOR = 20
+    const val MINOR = 19
 }
 
 interface Message {
@@ -79,7 +84,8 @@ data class HelloRequest(
 
 /**
  * Fields: 1 api_version_major, 2 api_version_minor, 3 server_info (string, at most 32 bytes),
- * 4 name (string, at most 31 bytes), 5 keepalive_interval (seconds, only when not 60).
+ * 4 name (string, at most 31 bytes), 5 keepalive_interval (seconds). Field 5 is newer than
+ * ESPHome 2026.11.3 (it arrived on 25 November 2026), so this server does not send it.
  */
 data class HelloResponse(
     val name: String,

@@ -14,6 +14,7 @@ The app speaks the ESPHome native API and advertises itself over mDNS, so Home A
 - Release builds accept encrypted connections only. Plaintext is for debug builds and the CI client.
 - The feature is off by default (`EsphomeSettings.enabled`). Turning it off closes the port and removes the mDNS record.
 - The setting, the device name and MAC address, and later the key live in the same private preferences file as the access code (`PrefsSecretStore`, file `remote_access`, excluded from backup).
+- The server follows ESPHome release 2026.11.3 and says so in its hello and device info, so it reports the API version of that release (1.19), not the newer one on `dev`.
 
 ## What is supported
 
@@ -25,7 +26,7 @@ The app speaks the ESPHome native API and advertises itself over mDNS, so Home A
 ## What is not supported
 
 - Password login. It was removed from the ESPHome API in 2026.1.0, so the key is the only login. Message ids 3 and 4 (the old authentication messages) are reserved and are never used.
-- ESP-only features: Bluetooth proxy, voice assistant, OTA, logs streaming, camera frames, and any entity kind not in the table.
+- ESP-only features: Bluetooth proxy, voice assistant, OTA, logs streaming, camera frames, crash reports, and any entity kind not in the table.
 - `add_stream`. Its source URL carries camera passwords and Home Assistant would store it.
 - Acting as an ESPHome client (outgoing connections).
 
@@ -59,12 +60,24 @@ Read on 13 December 2026:
 
 | Item | Value | Where it was read |
 |---|---|---|
-| ESPHome release followed | 2026.11.3 (latest release) | GitHub releases |
-| Server API version reported in `HelloResponse` | 1.20 | `esphome/components/api/api_connection.cpp` on `dev`, commit `103fa21b544a3d66eb04579c7f87e8328237e74a` |
-| `api.proto` | same commit | `esphome/components/api/api.proto` |
-| CI client | `aioesphomeapi` 46.34.0 (latest release) | GitHub releases, `aioesphomeapi/core.py` at tag `v46.34.0` |
+| ESPHome release followed | 2026.11.3 (latest release, 10 December 2026) | GitHub releases |
+| Server API version in `HelloResponse` | **1.19** | See below |
+| CI client | `aioesphomeapi` 46.34.0 (latest release, 7 December 2026) | GitHub releases |
 
-The version 1.20 was read on `dev`, not on the 2026.11.3 tag: the file at the tag was cut off before the hello handler, so the value at the tag is not checked. Home Assistant only disconnects on a different major version; a different minor version only logs a warning, so the risk is low. CP9 checks it with a real Home Assistant.
+**Why 1.19.** On `dev` the hello says 1.20. The bump from 19 to 20 is one commit, `3de1503` ("Let clients fetch the crash recorded on the previous boot", 5 November 2026 02:04 UTC), whose diff changes `resp.api_version_minor = 19` to `20` in `api_connection.cpp`. The 2026.11 beta (`2026.11.0b1`) was cut on 4 November 2026 09:32 UTC, before that commit. The two `api_connection.cpp` commits between the cut and the bump (`6d3239b` store_yaml and `92723c9` voice_assistant) do not touch the version. So 2026.11.x reports 1.19. This is inferred from the commit history: the file at the tag could not be read as far as the hello handler, and it would be wrong only if `3de1503` was copied to the release branch. CP9 checks it against a real Home Assistant. Version 1.20 adds the crash report messages (ids 163 and 164), which this server does not have, so reporting it would claim something false.
+
+Home Assistant only disconnects on a different major version; a different minor version only logs a warning.
+
+**Where the field numbers come from.** `api.proto` was read on `dev` (commit `103fa21b544a3d66eb04579c7f87e8328237e74a`), which is newer than the 2026.11.3 tag. Changes between the 2026.11 beta cut and `dev` that matter here:
+
+- `HelloResponse.keepalive_interval` (field 5) was added on 25 November. This server does not send it, and the keepalive rule below is the one at the tag.
+- The crash report messages and `DeviceCapabilitiesResponse.crash_report` arrived on 5 November (the 1.20 bump).
+- Entity lists stop sending the unused `object_id` field (29 November).
+- Entity keys are hashed "from the raw name again" (29 November, `#23400`). Clients treat a key as an opaque number, and this server makes its own keys.
+- One `execute_service` entry point for user-defined actions (30 November).
+- The platform of each wizard entity (12 November).
+
+The fields this server uses (the base messages below) are older than the cut. CP3 and CP4 must read the entity and service messages at the 2026.11.3 tag, not on `dev`, and record any difference here.
 
 ## Framing
 
@@ -113,16 +126,16 @@ Ids are from `aioesphomeapi` v46.34.0 `MESSAGE_TYPE_TO_PROTO`. Those marked * we
 
 The sensor row (16) is listed only because the plan has no numeric sensor; it is not built.
 
-Not used: ids 3 and 4 (reserved, password login), 124 and 125 (the messages that set a Noise key from the client; the key is only set in the app), and every other id in the table.
+Not used: ids 3 and 4 (reserved, password login), 124 and 125 (the messages that set a Noise key from the client; the key is only set in the app), 163 and 164 (crash report, API 1.20), and every other id in the table.
 
 ## Base messages (built in CP1)
 
-CP1 has the codecs for the messages below and nothing else; the entity, command and service messages are added in CP3 and CP4, when their fields are read. Field numbers and limits (in bytes) are from `api.proto` at the pinned commit.
+CP1 has the codecs for the messages below and nothing else; the entity, command and service messages are added in CP3 and CP4, when their fields are read. Field numbers and limits (in bytes) are from `api.proto` on `dev` (see above).
 
 | Message | Fields |
 |---|---|
 | HelloRequest | 1 `client_info` string; 2 `api_version_major` uint32; 3 `api_version_minor` uint32; 4 `outgoing_connection_target` bool (read and ignored) |
-| HelloResponse | 1 `api_version_major`; 2 `api_version_minor`; 3 `server_info` string, at most 32; 4 `name` string, at most 31; 5 `keepalive_interval` uint32, only when not 60 |
+| HelloResponse | 1 `api_version_major`; 2 `api_version_minor`; 3 `server_info` string, at most 32; 4 `name` string, at most 31; 5 `keepalive_interval` uint32 (newer than 2026.11.3; the codec has it, the server does not send it) |
 | DisconnectRequest | 1 `reason` (0 unspecified, 1 provisioning closed) |
 | DeviceInfoResponse, fields sent | 2 `name` (31); 3 `mac_address` (17); 4 `esphome_version` (32); 5 `compilation_time` (25); 6 `model` (127); 12 `manufacturer` (20); 13 `friendly_name` (120); 19 `api_encryption_supported` bool |
 | DisconnectResponse, PingRequest, PingResponse, DeviceInfoRequest, ListEntitiesRequest, ListEntitiesDoneResponse, SubscribeStatesRequest, DeviceCapabilitiesRequest | no fields |
@@ -141,23 +154,36 @@ The codecs follow these rules: a zero number, a false flag and an empty string a
 - The log holds events (a client was closed, and the kind of reason), never what a client sent.
 - The device name is `stream-viewer-` and four hex digits. The MAC address is random, locally administered and not multicast. Both are made once and kept. The model is "Android app", the manufacturer "Stream Viewer", and `esphome_version` is the release followed.
 
+## The CI client
+
+`scripts/ci/esphome_client.py` runs `aioesphomeapi` 46.34.0 against the server. What it relies on, and where that was read:
+
+- `APIClient(address, port, password=None, *, client_info, expected_name, expected_mac, noise_psk, ...)`: `client_base.py` at v46.34.0.
+- `connect(login=True)`, `api_version`, `device_info()`, `list_entities_services()`: the README at v46.34.0. The script passes `login=True` only if the argument exists.
+- `APIVersion` has `major` and `minor`; `DeviceInfo` has `name`, `mac_address`, `esphome_version`, `model`, `manufacturer`, `friendly_name`, `api_encryption_supported`: `model.py` at v46.34.0.
+- `list_entities_services()` returns `tuple[list[EntityInfo], list[UserService]]`: `client.py` on the main branch (commit `102a754`), not at the tag.
+- `expected_mac` is lower case without separators: the docstring in `client_base.py`.
+
+The interop test only proves that the client and this server agree; it does not check them against Home Assistant.
+
 ## Facts that shape the code
 
 Read from `api_connection.cpp` at the 2026.11.3 tag (the file is cut off before the hello handler) and from `api.proto`:
 
-- Keepalive: the ESPHome device sends a ping after the idle time (`KEEPALIVE_TIMEOUT_MS`) and drops a client that has not answered within 2.5 times that. `keepalive_interval` in the hello says the idle time when it is not the default.
+- Keepalive at the tag: the ESPHome device sends a ping after the idle time (`KEEPALIVE_TIMEOUT_MS`) and drops a client that has not answered within 2.5 times that. The `dev` proto describes a configurable interval and 1.5 times; that is newer than the tag.
 - Handshake: ESPHome drops a client that has not finished the hello within 60 s. The time starts at the connection, and a ping before the hello does not restart it. This server uses 30 s per read.
-- Entity keys are `get_object_id_hash()` of the entity, the hash of its object id. CP3 follows this so a key does not change between runs.
-- Entity messages carry `key` (a `fixed32`) and `name`. A key is unique only within its platform and device. The `object_id` field is deprecated, so the entity name and key do the work.
+- Entity keys at the tag are `get_object_id_hash()` of the entity, the hash of its object id. Clients treat a key as an opaque number.
+- Entity messages carry `key` (a `fixed32`) and `name`. A key is unique only within its platform and device.
 - A client at API 1.15 or newer asks `DeviceCapabilitiesRequest` and reads the feature flags from the answer instead of from `DeviceInfoResponse`. The server answers with an empty `DeviceCapabilitiesResponse`, meaning no optional feature.
 - If anything fails in the first two steps (hello and its answer), both sides close the connection at once and no disconnect message is sent.
 - When a device has no encryption key and the client opens with a Noise hello, ESPHome switches the connection to Noise with a key of 32 zero bytes, so a key can be set without being sent in plaintext. We are always provisioned, so we never accept that key. `aioesphomeapi` has the same constant (`ZERO_NOISE_PSK`). Home Assistant also uses a deliberately wrong key to make a device send its hello; CP6 must read the ESPHome Noise frame helper to see exactly what the server sends after a failed handshake before it writes this part.
 
 ## Still to read
 
-- CP3: the field list of each entity message in the table (binary sensor, switch, text sensor, number, select, button) and of its state and command messages.
-- CP4: the field lists of `ListEntitiesServicesResponse`, `ExecuteServiceRequest` and `ExecuteServiceResponse`.
+- CP3: the field list of each entity message in the table (binary sensor, switch, text sensor, number, select, button) and of its state and command messages, at the 2026.11.3 tag.
+- CP4: the field lists of `ListEntitiesServicesResponse`, `ExecuteServiceRequest` and `ExecuteServiceResponse`, at the same tag.
 - CP6: what the server sends after a wrong Noise key.
+- CP9: the API version a real 2026.11.x device reports, checked against a real Home Assistant.
 
 Each checkpoint records what it read in this note.
 

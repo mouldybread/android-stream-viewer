@@ -44,7 +44,7 @@ class FramesTest {
     @Test
     fun `a hello response has the frame shown in the design note`() {
         val payload = HelloResponse(name = "sv", serverInfo = "s").encode()
-        assertArrayEquals(bytes(0x08, 0x01, 0x10, 0x14, 0x1A, 0x01, 0x73, 0x22, 0x02, 0x73, 0x76), payload)
+        assertArrayEquals(bytes(0x08, 0x01, 0x10, 0x13, 0x1A, 0x01, 0x73, 0x22, 0x02, 0x73, 0x76), payload)
         val frame = PlainFrames.encode(MessageIds.HELLO_RESPONSE, payload)
         assertEquals(0x00, frame[0].toInt())
         assertEquals(0x0B, frame[1].toInt())

@@ -1,6 +1,7 @@
 package com.tpn.streamviewer.esphome.server
 
 import com.tpn.streamviewer.esphome.DeviceIdentity
+import com.tpn.streamviewer.esphome.protocol.ApiVersion
 import com.tpn.streamviewer.esphome.protocol.DeviceCapabilitiesRequest
 import com.tpn.streamviewer.esphome.protocol.DeviceInfoRequest
 import com.tpn.streamviewer.esphome.protocol.DisconnectRequest
@@ -110,9 +111,10 @@ class EsphomeServerTest {
         val frame = client.read()!!
         assertEquals(MessageIds.HELLO_RESPONSE, frame.type)
         assertEquals(
-            mapOf<Int, Any>(1 to 1, 2 to 20, 3 to "2026.11.3", 4 to "sv-test"),
+            mapOf<Int, Any>(1 to ApiVersion.MAJOR, 2 to ApiVersion.MINOR, 3 to "2026.11.3", 4 to "sv-test"),
             fieldsOf(frame.payload)
         )
+        assertEquals(19, ApiVersion.MINOR)
     }
 
     @Test
