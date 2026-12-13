@@ -14,7 +14,7 @@ Fill in before you start:
 - [ ] Turn the switch on. The device appears under discovered devices within a minute.
 - [ ] The title is `Stream Viewer`.
 - [ ] Home Assistant shows that a key is required.
-- [ ] The device name Home Assistant shows after it connects is `stream-viewer-` and four characters (the mDNS host name is Android's own, see `docs/design/esphome-mdns.md`).
+- [ ] The device name Home Assistant shows after it connects is `stream-viewer-` and four characters (the mDNS host name is Android's own, see the Discovery section of `docs/design/esphome.md`).
 - [ ] If discovery fails or the name is wrong: write down what Home Assistant shows. The fallback is a small mDNS responder of our own, as a separate checkpoint before the final PR.
 
 ## 2. Adding and the protocol version
