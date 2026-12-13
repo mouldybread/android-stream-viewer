@@ -152,6 +152,7 @@ class NoiseResponder(
     prologue: ByteArray,
     private val ephemeralPrivate: ByteArray = randomKey()
 ) {
+    private var pendingPsk: ByteArray? = psk.copyOf()
     private val sym = NoiseSymmetric(PROTOCOL_NAME)
     private var remoteEphemeral: ByteArray? = null
     private var step = STEP_READ
@@ -160,10 +161,7 @@ class NoiseResponder(
         require(psk.size == ChaChaPoly.KEY_SIZE) { "The key is 32 bytes" }
         require(psk.any { it != 0.toByte() }) { "The all-zero key is not a key" }
         sym.mixHash(prologue)
-        pendingPsk = psk.copyOf()
     }
-
-    private var pendingPsk: ByteArray? = null
 
     /** Reads the client's message: its ephemeral key and a tag, with an empty payload. */
     fun readMessage(message: ByteArray) {

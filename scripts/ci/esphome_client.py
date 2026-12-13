@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Runs the real aioesphomeapi client against the ESPHome server under test (CP2 to CP5 of #42).
+"""Runs the real aioesphomeapi client against the ESPHome server under test (CP2 to CP6 of #42).
 
-Usage: esphome_client.py PORT EXPECTED_NAME EXPECTED_MAC [home|cameras]
+Usage: esphome_client.py PORT EXPECTED_NAME EXPECTED_MAC [MODE [KEY]]
 
 Without a mode it connects over plaintext the way Home Assistant does (with the expected name and
 MAC address checked), reads the API version, the device info and the entity list (which must be
@@ -19,6 +19,15 @@ With "cameras" the backend also has two saved cameras (HALL, enabled and playing
 enabled). The script then also expects the Show camera select and a Tour switch for each camera,
 13 states in all, checks their values, and switches the DOOR camera on.
 
+CP6 modes, which talk to a server that accepts encryption only (KEY is the base64 key):
+
+  noise          connects with KEY, reads the device info, and expects an empty entity list.
+  noise-cameras  connects with KEY and does what "cameras" does, over encryption.
+  wrongkey       connects with a key that is not the server's and expects the client to say that
+                 the key is wrong.
+  plain-refused  connects without a key and expects the client to say that the device needs
+                 encryption.
+
 Exit code 0 means everything matched; any other result is a failure, with the reason on stderr.
 
 The client version is pinned in .github/workflows/pr.yml and in docs/design/esphome.md. The calls
@@ -30,6 +39,11 @@ plain functions, not coroutines). The attributes read on a service, name and arg
 name), were not read in either place: they are the field names of the message, which the client
 model uses as attribute names. If they are wrong, this script fails and says which one. The same
 holds for `missing_state` on a select state, which the script does not read.
+
+The names of the exceptions the client raises for a wrong key and for a device that needs
+encryption were not read in either place. The script expects InvalidEncryptionKeyAPIError and
+RequiresEncryptionAPIError (matched by class name) and, when it gets another exception, fails with
+the name it got, so the first run shows what to change.
 """
 
 import asyncio
@@ -65,6 +79,9 @@ EXPECTED_SERVICES = {
 }
 STATE_COUNT = 10  # the three buttons have no state
 CAMERA_STATE_COUNT = 3  # the Show camera select and the two Tour switches
+
+WRONG_KEY_ERROR = "InvalidEncryptionKeyAPIError"
+REQUIRES_ENCRYPTION_ERROR = "RequiresEncryptionAPIError"
 
 
 def check(condition: bool, message: str) -> None:
@@ -143,7 +160,32 @@ async def check_home(client: APIClient, entities, cameras: bool) -> None:
     await asyncio.sleep(0.3)
 
 
-async def run(port: int, name: str, mac: str, mode: str) -> None:
+async def connect(client: APIClient) -> None:
+    # The README at v46.34.0 calls connect(login=True). A later client may drop the argument.
+    if "login" in inspect.signature(client.connect).parameters:
+        await client.connect(login=True)
+    else:
+        await client.connect()
+
+
+async def expect_connect_error(client: APIClient, expected_class_name: str) -> None:
+    try:
+        await connect(client)
+    except Exception as error:  # noqa: BLE001 - the class name is what is checked
+        names = [cls.__name__ for cls in type(error).__mro__]
+        check(
+            expected_class_name in names,
+            f"the client raised {type(error).__name__} ({error}), expected {expected_class_name}",
+        )
+        return
+    try:
+        await client.disconnect()
+    finally:
+        raise AssertionError(f"the client connected, expected {expected_class_name}")
+
+
+async def run(port: int, name: str, mac: str, mode: str, key: str) -> None:
+    encrypted = mode in ("noise", "noise-cameras", "wrongkey")
     client = APIClient(
         "127.0.0.1",
         port,
@@ -151,12 +193,18 @@ async def run(port: int, name: str, mac: str, mode: str) -> None:
         client_info="esphome-interop-test",
         expected_name=name,
         expected_mac=mac.replace(":", "").lower(),
+        noise_psk=key if encrypted else None,
     )
-    # The README at v46.34.0 calls connect(login=True). A later client may drop the argument.
-    if "login" in inspect.signature(client.connect).parameters:
-        await client.connect(login=True)
-    else:
-        await client.connect()
+    if mode == "wrongkey":
+        await expect_connect_error(client, WRONG_KEY_ERROR)
+        print(f"OK: {name} refused a wrong key")
+        return
+    if mode == "plain-refused":
+        await expect_connect_error(client, REQUIRES_ENCRYPTION_ERROR)
+        print(f"OK: {name} told a client without a key that it needs encryption")
+        return
+
+    await connect(client)
     try:
         check(client.is_connected, "the client is not connected after connect()")
 
@@ -178,9 +226,9 @@ async def run(port: int, name: str, mac: str, mode: str) -> None:
         check(info.manufacturer == "Stream Viewer", f"manufacturer is {info.manufacturer!r}")
 
         entities, services = await client.list_entities_services()
-        if mode:
+        if mode in ("home", "cameras", "noise-cameras"):
             check_services(list(services))
-            await check_home(client, list(entities), mode == "cameras")
+            await check_home(client, list(entities), mode != "home")
         else:
             check(list(services) == [], f"expected no services, got {services!r}")
             check(list(entities) == [], f"expected no entities, got {entities!r}")
@@ -188,16 +236,21 @@ async def run(port: int, name: str, mac: str, mode: str) -> None:
         await client.disconnect()
 
     check(not client.is_connected, "the client is still connected after disconnect()")
-    print(f"OK: {name} {mac} API {version.major}.{version.minor}" + (f" with entities ({mode})" if mode else ""))
+    print(f"OK: {name} {mac} API {version.major}.{version.minor}" + (f" ({mode})" if mode else ""))
+
+
+MODES = ("", "home", "cameras", "noise", "noise-cameras", "wrongkey", "plain-refused")
 
 
 def main() -> int:
-    if len(sys.argv) not in (4, 5) or (len(sys.argv) == 5 and sys.argv[4] not in ("home", "cameras")):
+    mode = sys.argv[4] if len(sys.argv) > 4 else ""
+    key = sys.argv[5] if len(sys.argv) > 5 else ""
+    needs_key = mode in ("noise", "noise-cameras", "wrongkey")
+    if len(sys.argv) not in (4, 5, 6) or mode not in MODES or (needs_key and not key):
         print(__doc__, file=sys.stderr)
         return 2
-    mode = sys.argv[4] if len(sys.argv) == 5 else ""
     try:
-        asyncio.run(run(int(sys.argv[1]), sys.argv[2], sys.argv[3], mode))
+        asyncio.run(run(int(sys.argv[1]), sys.argv[2], sys.argv[3], mode, key))
     except Exception as error:  # noqa: BLE001 - any failure must fail the check
         print(f"FAILED: {type(error).__name__}: {error}", file=sys.stderr)
         return 1

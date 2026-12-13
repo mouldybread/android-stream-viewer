@@ -84,6 +84,9 @@ import java.util.concurrent.ConcurrentHashMap
  * that is not in the client's service list or that the service refuses. No answer is sent for a
  * service call: the services do not support a response.
  *
+ * When the server ends a connection it shuts down its own side first and reads what the client
+ * still sends for up to 200 ms before it closes, so that a reject frame is not lost to a reset.
+ *
  * It is a [ManagedServer], so the service restarts it with the supervisor that restarts the web
  * server: [isAlive] turns false if the listener dies, and [start] throws when the port is busy.
  */
@@ -263,6 +266,30 @@ class EsphomeServer private constructor(
         } finally {
             sessions.remove(socket)
             clients.remove(socket)
+            drainAndClose(socket)
+        }
+    }
+
+    /**
+     * Shuts down this side so that what was written (a reject frame) is delivered, reads what the
+     * client still sends for a short time, then closes. Closing a socket with unread data would
+     * send a reset that can discard the reject frame on the client.
+     */
+    private fun drainAndClose(socket: Socket) {
+        try {
+            socket.shutdownOutput()
+            socket.soTimeout = DRAIN_TIMEOUT_MS
+            val input = socket.getInputStream()
+            val buffer = ByteArray(1024)
+            var total = 0
+            while (total < DRAIN_LIMIT_BYTES) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                total += n
+            }
+        } catch (e: IOException) {
+            // Closed by the client, by stop(), or silent: all end the same way.
+        } finally {
             closeQuietly(socket)
         }
     }
@@ -479,6 +506,8 @@ class EsphomeServer private constructor(
 
     companion object {
         private const val NOISE_KEY_SIZE = 32
+        private const val DRAIN_TIMEOUT_MS = 200
+        private const val DRAIN_LIMIT_BYTES = 64 * 1024
 
         /**
          * Binds the port and starts accepting, with no entities. Port 0 picks a free port (see
