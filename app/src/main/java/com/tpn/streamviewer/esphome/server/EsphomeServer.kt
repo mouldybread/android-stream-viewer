@@ -4,6 +4,8 @@ import com.tpn.streamviewer.esphome.DeviceIdentity
 import com.tpn.streamviewer.esphome.entities.Entity
 import com.tpn.streamviewer.esphome.entities.HomeBackend
 import com.tpn.streamviewer.esphome.entities.HomeEntities
+import com.tpn.streamviewer.esphome.entities.HomeServices
+import com.tpn.streamviewer.esphome.entities.UserService
 import com.tpn.streamviewer.esphome.protocol.DeviceCapabilitiesRequest
 import com.tpn.streamviewer.esphome.protocol.DeviceCapabilitiesResponse
 import com.tpn.streamviewer.esphome.protocol.DeviceInfoRequest
@@ -12,6 +14,7 @@ import com.tpn.streamviewer.esphome.protocol.DisconnectRequest
 import com.tpn.streamviewer.esphome.protocol.DisconnectResponse
 import com.tpn.streamviewer.esphome.protocol.EntityCommand
 import com.tpn.streamviewer.esphome.protocol.EntityCommandDecoder
+import com.tpn.streamviewer.esphome.protocol.ExecuteServiceRequest
 import com.tpn.streamviewer.esphome.protocol.HelloRequest
 import com.tpn.streamviewer.esphome.protocol.HelloResponse
 import com.tpn.streamviewer.esphome.protocol.ListEntitiesDoneResponse
@@ -23,6 +26,7 @@ import com.tpn.streamviewer.esphome.protocol.PingResponse
 import com.tpn.streamviewer.esphome.protocol.PlainFrameReader
 import com.tpn.streamviewer.esphome.protocol.PlainFrames
 import com.tpn.streamviewer.esphome.protocol.ProtocolException
+import com.tpn.streamviewer.esphome.protocol.ServiceMessageDecoder
 import com.tpn.streamviewer.esphome.protocol.SubscribeStatesRequest
 import com.tpn.streamviewer.esphome.protocol.UnknownMessage
 import com.tpn.streamviewer.supervisor.ManagedServer
@@ -36,23 +40,27 @@ import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The plaintext ESPHome native API server (CP2 and CP3 of #42). It has no Android types.
+ * The plaintext ESPHome native API server (CP2, CP3 and CP4 of #42). It has no Android types.
  *
  * A client must open with a hello. After that it can ask for the device info and the capabilities,
- * ping, list the entities, subscribe to states, command an entity, and disconnect. Anything else
- * it sends, with an id this server does not know, is ignored, as ESPHome does.
+ * ping, list the entities and services, subscribe to states, command an entity, call a service,
+ * and disconnect. Anything else it sends, with an id this server does not know, is ignored, as
+ * ESPHome does.
  *
- * With a [HomeBackend] the server lists the entities of [HomeEntities]. A client that has
- * subscribed gets every state at once, then only the states that changed, checked every
- * [Limits.pushIntervalMs] and right after one of its own commands. Without a backend the entity
- * list is empty.
+ * With a [HomeBackend] the server lists the entities of [HomeEntities] and the services of
+ * [HomeServices], the services after the entities and before the end of the list. A client that
+ * has subscribed gets every state at once, then only the states that changed, checked every
+ * [Limits.pushIntervalMs] and right after one of its own commands or service calls. Without a
+ * backend the list is empty.
  *
  * A client is closed, without telling it why, when it: sends anything but a hello first, sends a
- * second hello, sends a frame that is not valid or too large, sends a command whose payload is
- * not valid, goes silent for longer than the limits allow, or arrives when [Limits.maxClients] are
- * already connected. The timeouts are per read, so a client that sends one byte at a time can
- * hold a slot; with a few slots and a local network that is accepted. A command for a key that
- * is not in the client's entity list, or that the entity refuses, is ignored.
+ * second hello, sends a frame that is not valid or too large, sends a command or service call
+ * whose payload is not valid, goes silent for longer than the limits allow, or arrives when
+ * [Limits.maxClients] are already connected. The timeouts are per read, so a client that sends one
+ * byte at a time can hold a slot; with a few slots and a local network that is accepted. A command
+ * for a key that is not in the client's entity list, or that the entity refuses, is ignored, and
+ * so is a service call for a key that is not in the client's service list or that the service
+ * refuses. No answer is sent for a service call: the services do not support a response.
  *
  * It is a [ManagedServer], so the service restarts it with the supervisor that restarts the web
  * server: [isAlive] turns false if the listener dies, and [start] throws when the port is busy.
@@ -82,6 +90,9 @@ class EsphomeServer private constructor(
 
         /** The entities as this client last listed them. Guarded by the session. */
         var entities: List<Entity> = emptyList()
+
+        /** The services as this client last listed them. Guarded by the session. */
+        var services: List<UserService> = emptyList()
 
         /** The last state message sent for each key. Guarded by the session. */
         val lastSent = HashMap<Int, ByteArray>()
@@ -180,7 +191,9 @@ class EsphomeServer private constructor(
                 val frame = input.read() ?: break
                 val decoded = MessageDecoder.decode(frame.type, frame.payload)
                 val message = if (decoded is UnknownMessage) {
-                    EntityCommandDecoder.decode(frame.type, frame.payload) ?: decoded
+                    EntityCommandDecoder.decode(frame.type, frame.payload)
+                        ?: ServiceMessageDecoder.decode(frame.type, frame.payload)
+                        ?: decoded
                 } else {
                     decoded
                 }
@@ -222,6 +235,7 @@ class EsphomeServer private constructor(
             is ListEntitiesRequest -> listEntities(session)
             is SubscribeStatesRequest -> subscribe(session)
             is EntityCommand -> runCommand(session, message)
+            is ExecuteServiceRequest -> runService(session, message)
             is DisconnectRequest -> {
                 send(out, DisconnectResponse)
                 return false
@@ -236,13 +250,18 @@ class EsphomeServer private constructor(
 
     private fun buildEntities(): List<Entity> = backend?.let { HomeEntities.build(it) } ?: emptyList()
 
+    private fun buildServices(): List<UserService> = backend?.let { HomeServices.build(it) } ?: emptyList()
+
     private fun listEntities(session: Session) {
         val entities = buildEntities()
+        val services = buildServices()
         synchronized(session) {
             session.entities = entities
+            session.services = services
             session.lastSent.clear()
         }
         for (entity in entities) send(session.out, entity.info())
+        for (service in services) send(session.out, service.info())
         send(session.out, ListEntitiesDoneResponse)
     }
 
@@ -283,6 +302,18 @@ class EsphomeServer private constructor(
         pushStates(session, force = false)
     }
 
+    /** Runs a service the client has listed. The log names the service, never what the client sent. */
+    private fun runService(session: Session, request: ExecuteServiceRequest) {
+        if (backend == null) return
+        val service = synchronized(session) { session.services.firstOrNull { it.key == request.key } } ?: return
+        try {
+            if (!service.execute(request)) log("A service call was refused: ${service.name}")
+        } catch (e: RuntimeException) {
+            log("A service call failed: ${service.name} (${e.javaClass.simpleName})")
+        }
+        pushStates(session, force = false)
+    }
+
     private fun send(out: OutputStream, message: Message) {
         val frame = PlainFrames.encode(message.type, message.encode())
         synchronized(out) {
@@ -312,7 +343,7 @@ class EsphomeServer private constructor(
             log: (String) -> Unit = {}
         ): EsphomeServer = start(identity, port, limits, null, log)
 
-        /** The same, listing the entities of [backend] when it is not null. */
+        /** The same, listing the entities and services of [backend] when it is not null. */
         fun start(
             identity: DeviceIdentity,
             port: Int,

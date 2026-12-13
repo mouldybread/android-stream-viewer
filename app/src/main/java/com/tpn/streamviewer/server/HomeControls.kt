@@ -10,12 +10,14 @@ import com.tpn.streamviewer.player.PlayerKind
 import com.tpn.streamviewer.security.CameraInput
 
 /**
- * What the ESPHome entities (#42) read and do. It reads the state the HTTP routes read and acts
- * through the callbacks the routes use, with the same checks:
+ * What the ESPHome entities and services (#42) read and do. It reads the state the HTTP routes read
+ * and acts through the callbacks the routes use, with the same checks:
  *
  * - stop, tour start and tour stop call the same screen callbacks as POST /api/stop and
  *   POST /api/tour/start and /stop; a command that needs the screen is kept until it opens (the
  *   202 rule), and the log says so;
+ * - playing a camera calls the same screen callback as POST /api/config, with the go2rtc URL the
+ *   app has saved. It is stricter than the route: the name must be one of the saved cameras;
  * - burn-in is saved in the same preference and the same callback is called;
  * - the player and low-power settings go through [com.tpn.streamviewer.player.PlayerSettings];
  * - the default stream is checked and saved like POST /api/default.
@@ -31,6 +33,7 @@ internal class HomeControls(
     private val state: ServerState,
     private val log: LogBuffer,
     private val cameras: CameraRepository,
+    private val onStreamConfig: (String, String, String) -> Boolean,
     private val onTourStart: (List<CameraConfig>, Int) -> Boolean,
     private val onTourStop: () -> Unit,
     private val onStop: () -> Unit
@@ -76,6 +79,29 @@ internal class HomeControls(
             log.add("Tour started: ${enabled.size} cameras, ${intervalSeconds}s each (ESPHome API)")
         } else {
             log.add("Queued: tour of ${enabled.size} cameras (the screen is not open) (ESPHome API)")
+        }
+    }
+
+    override fun playStream(name: String, protocol: String) {
+        if (!CameraInput.isValidStreamName(name) || name !in streamNames()) {
+            log.add("Play refused: not a saved camera (ESPHome API)")
+            return
+        }
+        if (!CameraInput.isValidProtocol(protocol)) {
+            log.add("Play refused: invalid protocol (ESPHome API)")
+            return
+        }
+        val url = state.go2rtcServerUrl
+        if (url.isBlank()) {
+            log.add("Play refused: no go2rtc server is saved (ESPHome API)")
+            return
+        }
+        if (onStreamConfig(url, name, protocol)) {
+            state.currentStreamName = name
+            state.currentProtocol = protocol
+            log.add("Playing: $name (protocol: $protocol) (ESPHome API)")
+        } else {
+            log.add("Queued: $name (the screen is not open) (ESPHome API)")
         }
     }
 
