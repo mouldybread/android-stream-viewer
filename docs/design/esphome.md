@@ -40,21 +40,19 @@ Keys come from a fixed object id for each entity, so they do not change between 
 
 | Object id | Name | Kind | Category | HTTP API it matches |
 |---|---|---|---|---|
-| `stop` | Stop | button | none | `POST /api/stop` |
-| `stop_tour` | Stop tour | button | none | `POST /api/tour/stop` |
-| `start_tour` | Start tour | button (saved interval) | none | `POST /api/tour/start` |
+| `stop` | Stop playback | button | none | `POST /api/stop` |
+| `tour` | Tour | switch | none | `POST /api/tour/start` and `POST /api/tour/stop` |
 | `burn_in` | Burn-in protection | switch | config | `/api/burn-in/*` |
 | `low_power` | Low-power mode | switch | config | `/api/settings` `lowPower` |
 | `player` | Player | select | config | `/api/settings` `player` |
 | `tour_interval` | Tour interval | number, 5 to 3600 s | config | `/api/tour/start` `duration` |
 | `playing_now` | Playing now | text sensor | none | `/api/status` `streamName` |
 | `playing` | Playing | binary sensor | none | `/api/status` `playing` |
-| `tour_active` | Tour active | binary sensor | none | `/api/tour/status` `active` |
 | `screen_open` | Screen open | binary sensor | diagnostic | `/api/status` `displayAttached` |
 | `protocol` | Protocol | text sensor | diagnostic | `/api/status` `protocol` |
 | `default_stream` | Default stream | select | config | `/api/default` |
 
-When there is at least one saved camera, CP5 adds these after the thirteen:
+When there is at least one saved camera, CP5 adds these after the eleven:
 
 | Object id | Name | Kind | Category | HTTP API it matches |
 |---|---|---|---|---|
@@ -182,11 +180,12 @@ The protocol sets no limit on the select and text state strings. This server wri
 
 ## How the entities work (built in CP3)
 
-- **Keys.** An entity's key is the FNV-1 hash (32 bits) of its object id, so it is the same on every run and for every client. ESPHome documents FNV-1 for its own ids; a client treats a key as an opaque number, and a test checks that the 13 keys are different.
+- **Keys.** An entity's key is the FNV-1 hash (32 bits) of its object id, so it is the same on every run and for every client. ESPHome documents FNV-1 for its own ids; a client treats a key as an opaque number, and a test checks that the 11 keys are different.
 - **Listing.** Each `ListEntitiesRequest` builds the list again, so the select options (the cameras) are current. The client's list is remembered, and commands and states use it. A list that goes out of date while a client is subscribed is handled in CP5, below.
-- **States.** After `SubscribeStatesRequest` the client gets the state of every entity that has one (10 of the 13; buttons have none). After that it gets only the states that changed. The server checks every second (`Limits.pushIntervalMs`) and right after a command from that client, by comparing the encoded message with the last one sent. Polling was chosen instead of a hook in every place a setting can change, so a change made on the device or over HTTP reaches Home Assistant up to a second later.
+- **States.** After `SubscribeStatesRequest` the client gets the state of every entity that has one (10 of the 11; the button has none). After that it gets only the states that changed. The server checks every second (`Limits.pushIntervalMs`) and right after a command from that client, by comparing the encoded message with the last one sent. Polling was chosen instead of a hook in every place a setting can change, so a change made on the device or over HTTP reaches Home Assistant up to a second later.
 - **Commands.** A command for a key that is not in the client's list is ignored, as is one the entity refuses. The tour interval accepts a finite number from 5 to 3600 and rounds it. A select accepts only a listed option. A command whose payload is not valid closes the connection.
-- **No setting is stored by the entities themselves.** The backend stores them: burn-in, player and low-power use the same preferences as the HTTP routes. The tour interval has no HTTP counterpart as a saved value (the route takes it with each request), so it is saved in the app preferences as `esphome_tour_interval` (default 10 s). The Start tour button uses it.
+- **Tour switch.** One switch replaces the Start tour and Stop tour buttons and the Tour active sensor. Its state is whether the tour is running. On starts the tour with the saved interval, unless a tour is already running, so a second command does not restart it. Off stops the tour only; the camera that is playing keeps playing (the Stop button stops both). The Start tour button restarted a running tour, and Home Assistant showed three unrelated controls.
+- **No setting is stored by the entities themselves.** The backend stores them: burn-in, player and low-power use the same preferences as the HTTP routes. The tour interval has no HTTP counterpart as a saved value (the route takes it with each request), so it is saved in the app preferences as `esphome_tour_interval` (default 10 s). The Tour switch uses it when it starts the tour.
 - **Default stream.** The select offers `None` and the stream names of the saved cameras. `None` clears the default stream; a camera named `None` is not offered.
 - **Categories.** The five settings (burn-in, low-power, player, tour interval, default stream) are config entities; Protocol and Screen open are diagnostic. Home Assistant shows these apart from the main controls.
 - **One backend.** `HomeBackend` is what the entities read and do. `HomeControls` implements it inside the web server, on the same state and with the same screen callbacks as the routes (the 202 rule applies: a command the screen cannot take is kept, and the log says so). It repeats the few lines of each action instead of calling the route handlers, which take HTTP sessions and give HTTP responses; the repeated actions are stop, tour start and stop, burn-in, playing a camera, setting a camera's enabled flag, and the default stream. `LiveHomeBackend` finds the web server's controls each time, so the two servers restart separately; with no web server it reports defaults and ignores commands.
@@ -208,7 +207,7 @@ ServiceArgType: 0 bool, 1 int, 2 float, 3 string, 4 to 7 the arrays. SupportsRes
 ## Services (built in CP4)
 
 - **Listing.** A `ListEntitiesRequest` is answered with the entities, then the two services (41), then done. The services are remembered in the client's session like the entities, and a call for a key that was not listed is ignored.
-- **Keys.** A service key is the FNV-1 hash of its name, the same function as the entity keys. A test checks that the 13 entity keys are different from each other and that the 2 service keys are different from each other. A service and an entity can share a key, and one pair does: the Start tour button and the `start_tour` service have the same name. That is harmless, because the protocol lists services apart from entities, the server looks a call up only in the client's service list and a command only in its entity list, and a key is unique only within its own kind (see the facts below). A test pins that one shared key, so a new overlap is noticed.
+- **Keys.** A service key is the FNV-1 hash of its name, the same function as the entity keys. A test checks that the 11 entity keys are different from each other and that the 2 service keys are different from each other. A service and an entity could share a key, and none does now (the Start tour button, which shared one with the `start_tour` service, was replaced by the Tour switch). It would be harmless, because the protocol lists services apart from entities, the server looks a call up only in the client's service list and a command only in its entity list, and a key is unique only within its own kind (see the facts below). A test checks that no key is shared, so a new overlap is noticed.
 - **Arguments.** A call carries one value per argument, in the order of the listing. Zero, false and empty text are not on the wire, so an argument whose value is zero is an empty element of the repeated field. The codec writes and reads that element (`ProtoWriter.element`); without it a call with `duration` 0 would lose its argument. A call with fewer values than arguments gets zero for the rest; a call with more is refused. At most 8 arguments, a text value at most 255 bytes, one argument message at most 1024 bytes: our limits, not ESPHome's. A payload that is not valid closes the connection, like a command.
 - **Answers.** Both services have `supports_response` none, so a client never needs `ExecuteServiceResponse` and the server never sends it. `call_id` and `return_response` are read and ignored. A refused call gets no error back; it is logged by service name, never with the values.
 - **`play_stream`** has `stream_name` (text) and `protocol` (text, optional, default `mse`). `HomeControls.playStream` plays it through the same screen callback as `POST /api/config`, with the go2rtc URL the app has saved, and the 202 rule applies. It is stricter than the route: the name must be one of the saved cameras, so a client cannot make the app open a stream the user did not add. It refuses when no go2rtc URL is saved. The protocol is checked with the same rule as the route.

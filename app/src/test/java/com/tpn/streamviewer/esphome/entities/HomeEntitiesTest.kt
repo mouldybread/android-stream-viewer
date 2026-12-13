@@ -29,31 +29,31 @@ class HomeEntitiesTest {
         entity(objectId).command(command, backend.readState())
 
     @Test
-    fun `the entities are the thirteen of the design note, in order`() {
+    fun `the entities are the eleven of the design note, in order`() {
         assertEquals(
             listOf(
-                "stop", "stop_tour", "start_tour", "burn_in", "low_power", "player", "tour_interval",
-                "playing_now", "playing", "tour_active", "screen_open", "protocol", "default_stream"
+                "stop", "tour", "burn_in", "low_power", "player", "tour_interval",
+                "playing_now", "playing", "screen_open", "protocol", "default_stream"
             ),
             entities.map { it.objectId }
         )
         assertEquals(
             listOf(
-                "Stop", "Stop tour", "Start tour", "Burn-in protection", "Low-power mode", "Player",
-                "Tour interval", "Playing now", "Playing", "Tour active", "Screen open", "Protocol", "Default stream"
+                "Stop playback", "Tour", "Burn-in protection", "Low-power mode", "Player",
+                "Tour interval", "Playing now", "Playing", "Screen open", "Protocol", "Default stream"
             ),
             entities.map { it.name }
         )
     }
 
     @Test
-    fun `the kinds are three buttons, two switches, two selects, a number, two text sensors and three binary sensors`() {
-        assertEquals(3, entities.count { it is ButtonEntity })
-        assertEquals(2, entities.count { it is SwitchEntity })
+    fun `the kinds are a button, three switches, two selects, a number, two text sensors and two binary sensors`() {
+        assertEquals(1, entities.count { it is ButtonEntity })
+        assertEquals(3, entities.count { it is SwitchEntity })
         assertEquals(2, entities.count { it is SelectEntity })
         assertEquals(1, entities.count { it is NumberEntity })
         assertEquals(2, entities.count { it is TextSensorEntity })
-        assertEquals(3, entities.count { it is BinarySensorEntity })
+        assertEquals(2, entities.count { it is BinarySensorEntity })
     }
 
     @Test
@@ -112,7 +112,7 @@ class HomeEntitiesTest {
         )
         fun key(id: String) = entity(id).key
         assertEquals(BinarySensorStateResponse(key("playing"), true), entity("playing").state(home))
-        assertEquals(BinarySensorStateResponse(key("tour_active"), true), entity("tour_active").state(home))
+        assertEquals(SwitchStateResponse(key("tour"), true), entity("tour").state(home))
         assertEquals(BinarySensorStateResponse(key("screen_open"), true), entity("screen_open").state(home))
         assertEquals(TextSensorStateResponse(key("playing_now"), "HALL"), entity("playing_now").state(home))
         assertEquals(TextSensorStateResponse(key("protocol"), "mse"), entity("protocol").state(home))
@@ -126,16 +126,29 @@ class HomeEntitiesTest {
 
     @Test
     fun `buttons have no state`() {
-        for (id in listOf("stop", "stop_tour", "start_tour")) assertNull(entity(id).state(HomeState()))
+        assertNull(entity("stop").state(HomeState()))
     }
 
     @Test
-    fun `the buttons call the backend, and start tour uses the saved interval`() {
+    fun `the stop button calls the backend`() {
         assertTrue(send("stop", ButtonCommandRequest(entity("stop").key)))
-        assertTrue(send("stop_tour", ButtonCommandRequest(entity("stop_tour").key)))
+        assertEquals(listOf("stop"), backend.calls.toList())
+    }
+
+    @Test
+    fun `the tour switch starts the tour with the saved interval and stops it`() {
         backend.home = backend.home.copy(tourInterval = 45)
-        assertTrue(send("start_tour", ButtonCommandRequest(entity("start_tour").key)))
-        assertEquals(listOf("stop", "stopTour", "startTour:45"), backend.calls.toList())
+        assertTrue(send("tour", SwitchCommandRequest(entity("tour").key, true)))
+        backend.home = backend.home.copy(tourActive = true)
+        assertTrue(send("tour", SwitchCommandRequest(entity("tour").key, false)))
+        assertEquals(listOf("startTour:45", "stopTour"), backend.calls.toList())
+    }
+
+    @Test
+    fun `turning the tour switch on while the tour runs does nothing`() {
+        backend.home = backend.home.copy(tourActive = true)
+        assertTrue(send("tour", SwitchCommandRequest(entity("tour").key, true)))
+        assertTrue(backend.calls.isEmpty())
     }
 
     @Test
@@ -177,7 +190,7 @@ class HomeEntitiesTest {
 
     @Test
     fun `a command for another entity or of another kind is refused`() {
-        assertFalse(send("stop", ButtonCommandRequest(entity("stop_tour").key)))
+        assertFalse(send("stop", ButtonCommandRequest(entity("burn_in").key)))
         assertFalse(send("stop", SwitchCommandRequest(entity("stop").key, true)))
         assertFalse(send("burn_in", ButtonCommandRequest(entity("burn_in").key)))
         assertFalse(send("player", NumberCommandRequest(entity("player").key, 1f)))

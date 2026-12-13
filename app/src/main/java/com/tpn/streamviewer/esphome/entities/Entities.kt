@@ -237,14 +237,26 @@ object HomeEntities {
     /** The Default stream option that clears the default stream. */
     const val NO_DEFAULT_STREAM = "None"
 
+    /**
+     * The Tour switch: on starts the tour with the saved interval unless one is already running (so a
+     * second command does not restart it); off stops the tour and leaves the camera that is playing.
+     */
+    private fun setTour(backend: HomeBackend, on: Boolean) {
+        if (on) {
+            val home = backend.readState()
+            if (!home.tourActive) backend.startTour(home.tourInterval)
+        } else {
+            backend.stopTour()
+        }
+    }
+
     fun build(backend: HomeBackend): List<Entity> {
         val config = EntityCategory.CONFIG
         val diagnostic = EntityCategory.DIAGNOSTIC
         val streamOptions = listOf(NO_DEFAULT_STREAM) + backend.streamNames().filter { it != NO_DEFAULT_STREAM }
         return listOf(
-            ButtonEntity("stop", "Stop") { backend.stop() },
-            ButtonEntity("stop_tour", "Stop tour") { backend.stopTour() },
-            ButtonEntity("start_tour", "Start tour") { backend.startTour(it.tourInterval) },
+            ButtonEntity("stop", "Stop playback") { backend.stop() },
+            SwitchEntity("tour", "Tour", read = { it.tourActive }) { setTour(backend, it) },
             SwitchEntity("burn_in", "Burn-in protection", config, { it.burnIn }) { backend.setBurnIn(it) },
             SwitchEntity("low_power", "Low-power mode", config, { it.lowPower }) { backend.setLowPower(it) },
             SelectEntity("player", "Player", config, backend.playerIds(), { it.player }) { backend.setPlayer(it) },
@@ -255,7 +267,6 @@ object HomeEntities {
             ) { backend.setTourInterval(it) },
             TextSensorEntity("playing_now", "Playing now") { it.playingNow },
             BinarySensorEntity("playing", "Playing") { it.playing },
-            BinarySensorEntity("tour_active", "Tour active") { it.tourActive },
             BinarySensorEntity("screen_open", "Screen open", diagnostic) { it.screenOpen },
             TextSensorEntity("protocol", "Protocol", diagnostic) { it.protocol },
             SelectEntity(

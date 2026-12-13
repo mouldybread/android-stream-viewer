@@ -146,9 +146,9 @@ class CameraEntitiesTest {
     }
 
     @Test
-    fun `the camera keys differ from the thirteen keys of the home`() {
+    fun `the camera keys differ from the eleven keys of the home`() {
         val keys = (HomeEntities.build(backend) + build()).map { it.key }
-        assertEquals(16, keys.size)
-        assertEquals(16, keys.toSet().size)
+        assertEquals(14, keys.size)
+        assertEquals(14, keys.toSet().size)
     }
 }

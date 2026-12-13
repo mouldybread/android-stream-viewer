@@ -48,15 +48,14 @@ class ServicesTest {
         val serviceKeys = services.map { it.key }
         val entityKeys = HomeEntities.build(backend).map { it.key }
         assertEquals(2, serviceKeys.toSet().size)
-        assertEquals(13, entityKeys.toSet().size)
+        assertEquals(11, entityKeys.toSet().size)
         assertEquals(EntityKeys.forObjectId("play_stream"), play.key)
     }
 
     @Test
-    fun `a service and an entity may share a key because the protocol lists them apart`() {
+    fun `a service and an entity do not share a key`() {
         val shared = services.map { it.key }.toSet().intersect(HomeEntities.build(backend).map { it.key }.toSet())
-        // The start_tour button and the start_tour service have the same name.
-        assertEquals(setOf(EntityKeys.forObjectId("start_tour")), shared)
+        assertTrue(shared.isEmpty())
     }
 
     @Test

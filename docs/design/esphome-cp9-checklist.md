@@ -27,22 +27,20 @@ Fill in before you start:
 
 For each entity: the state is right at connect, a change on the device or on the page reaches Home Assistant within about 2 seconds, and a command from Home Assistant works.
 
-- [ ] Stop
-- [ ] Stop tour
-- [ ] Start tour (uses the Tour interval)
+- [ ] Stop playback (stops the tour and playback, back to the idle screen)
+- [ ] Tour switch: on starts the tour with the Tour interval, on again does not restart it, off stops the tour and the camera keeps playing
 - [ ] Burn-in protection
 - [ ] Low-power mode
 - [ ] Player
 - [ ] Tour interval
 - [ ] Playing now
 - [ ] Playing
-- [ ] Tour active
 - [ ] Screen open (open and close the screen)
 - [ ] Protocol
 - [ ] Default stream
 - [ ] Show camera
 - [ ] Tour switch of each camera
-- [ ] With the screen closed, Show camera and Start tour are kept and run when the screen opens
+- [ ] With the screen closed, Show camera and the Tour switch (on) are kept and run when the screen opens
 
 ## 4. Services
 

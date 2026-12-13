@@ -122,12 +122,12 @@ class EsphomeServerServicesTest {
     @Test
     fun `the services are listed after the entities and before done`() {
         val (_, frames) = listed(server())
-        assertEquals(16, frames.size)
-        assertEquals(listOf(41, 41), frames.subList(13, 15).map { it.type })
+        assertEquals(14, frames.size)
+        assertEquals(listOf(41, 41), frames.subList(11, 13).map { it.type })
         assertEquals(MessageIds.LIST_ENTITIES_DONE_RESPONSE, frames.last().type)
         assertEquals(
             listOf("play_stream", "start_tour"),
-            frames.subList(13, 15).map { nameOf(it.payload) }
+            frames.subList(11, 13).map { nameOf(it.payload) }
         )
     }
 

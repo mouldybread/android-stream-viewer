@@ -33,16 +33,14 @@ These are always there:
 
 | Entity | Kind | What it does |
 |---|---|---|
-| Stop | button | Stops the tour and the playing stream |
-| Stop tour | button | Stops the tour only |
-| Start tour | button | Starts the tour with the Tour interval below |
+| Stop playback | button | Stops the tour and playback, and returns to the idle screen |
+| Tour | switch | On starts the tour with the Tour interval below (nothing happens if it is already running). Off stops the tour and the current camera keeps playing |
 | Burn-in protection | switch (config) | Same as the page setting |
 | Low-power mode | switch (config) | Same as the page setting |
 | Player | select (config) | `webview` or `media3`, applies to the next camera that starts |
-| Tour interval | number (config) | 5 to 3600 seconds, used by Start tour |
+| Tour interval | number (config) | 5 to 3600 seconds, used when the Tour switch starts the tour |
 | Playing now | text sensor | The stream that is playing |
 | Playing | binary sensor | Whether something is playing |
-| Tour active | binary sensor | Whether the tour is running |
 | Screen open | binary sensor (diagnostic) | Whether the Stream Viewer screen is open |
 | Protocol | text sensor (diagnostic) | The protocol of the playing stream |
 | Default stream | select (config) | The stream played by default; `None` clears it |
