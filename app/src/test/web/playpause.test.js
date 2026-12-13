@@ -31,6 +31,12 @@ function buttons(node, out = []) {
     return out;
 }
 
+// The solid icons inside a node: <span class="icon icon-NAME">.
+function iconNames(node) {
+    return node.children.filter((child) => /^icon icon-/.test(child.className))
+        .map((child) => child.className.replace('icon icon-', ''));
+}
+
 const cam = { id: 'cam-1', name: 'Front', streamName: 'front', enabled: true, protocol: 'mse' };
 const actionsOf = (playing) => buttons(SV.buildCameraItem(fakeDoc(), cam, true, playing))
     .map((b) => b.attributes['data-action']);
@@ -51,17 +57,24 @@ test('a camera that is playing has a pause button in place of the play button', 
 });
 
 test('the merged button says what it does', () => {
-    const pause = buttons(SV.buildCameraItem(fakeDoc(), cam, true, true)).find((b) => b.attributes['data-action'] === 'pause');
-    assert.equal(pause.textContent, '\u23F8\uFE0F');
+    const find = (playing, action) => buttons(SV.buildCameraItem(fakeDoc(), cam, true, playing))
+        .find((b) => b.attributes['data-action'] === action);
+    const pause = find(true, 'pause');
+    const play = find(false, 'test');
+    assert.deepEqual(iconNames(pause), ['pause']);
+    assert.deepEqual(iconNames(play), ['play']);
+    assert.equal(pause.textContent, '', 'an icon button has no text');
     assert.match(pause.attributes['aria-label'], /Pause/);
     assert.equal(pause.attributes['aria-label'], pause.attributes.title);
+    assert.match(play.attributes['aria-label'], /on the device/);
+    assert.match(pause.attributes['aria-label'], /on the device/);
 });
 
 test('the enable and disable button no longer looks like pause or play', () => {
     for (const enabled of [true, false]) {
         const row = SV.buildCameraItem(fakeDoc(), Object.assign({}, cam, { enabled }), true, false);
         const toggle = buttons(row).find((b) => b.attributes['data-action'] === 'toggle');
-        assert.ok(!['\u23F8\uFE0F', '\u25B6\uFE0F'].includes(toggle.textContent));
+        assert.deepEqual(iconNames(toggle), [enabled ? 'disable' : 'enable']);
         assert.match(toggle.attributes['aria-label'], enabled ? /Disable/ : /Enable/);
     }
 });

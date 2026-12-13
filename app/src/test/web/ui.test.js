@@ -63,8 +63,9 @@ test('camera text and ids never become markup', () => {
     }
     const heading = nodes.find((n) => n.tagName === 'H3');
     assert.equal(heading.textContent, hostile.name);
-    const line = nodes.find((n) => n.tagName === 'P');
-    assert.ok(line.textContent.includes(hostile.streamName));
+    // The row shows the camera name only: the stream name is not written into the row.
+    assert.ok(!nodes.some((n) => n.textContent.includes(hostile.streamName)));
+    assert.ok(!nodes.some((n) => n.tagName === 'P'), 'the row has no stream line');
 
     nodes.forEach((n) => {
         Object.keys(n.attributes).forEach((name) => {
@@ -334,6 +335,30 @@ test('every data-action in the page or the builders is handled', () => {
     assert.ok(used.size >= 15);
     for (const action of used) {
         assert.ok(handled.has(action), 'no handler for data-action ' + action);
+    }
+});
+
+test('every icon the page, the row builder and app.js use has a style rule', () => {
+    const used = new Set();
+    for (const m of read('index.html').matchAll(/class="icon icon-([a-z-]+)"/g)) used.add(m[1]);
+    for (const playing of [true, false]) {
+        for (const enabled of [true, false]) {
+            const cam = { id: 'cam-1', name: 'Front', streamName: 'front', enabled, protocol: 'mse' };
+            collect(SV.buildCameraItem(fakeDoc(), cam, true, playing)).forEach((n) => {
+                const m = /^icon icon-([a-z-]+)$/.exec(n.className);
+                if (m) used.add(m[1]);
+            });
+        }
+    }
+    for (const line of read('app.js').split('\n')) {
+        if (!/\bsetButton\(/.test(line)) continue;
+        const withoutIds = line.replace(/byId\('[^']*'\)/g, '');
+        for (const m of withoutIds.matchAll(/'([a-z]+(?:-[a-z]+)*)'/g)) used.add(m[1]);
+    }
+    assert.ok(used.size >= 12, 'found only ' + used.size + ' icons');
+    const css = read('style.css');
+    for (const name of used) {
+        assert.ok(new RegExp('\\.icon-' + name + '\\s*\\{\\s*--icon:').test(css), 'style.css has no rule for .icon-' + name);
     }
 });
 
