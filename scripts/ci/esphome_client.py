@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs the real aioesphomeapi client against the ESPHome server under test (CP2 and CP3 of #42).
+"""Runs the real aioesphomeapi client against the ESPHome server under test (CP2, CP3 and CP4 of #42).
 
 Usage: esphome_client.py PORT EXPECTED_NAME EXPECTED_MAC [home]
 
@@ -8,9 +8,12 @@ MAC address checked), reads the API version, the device info and the entity list
 empty: the server has no backend), and disconnects.
 
 With "home" the server has a backend with a known state. The script also checks that the 13 entities
-are listed, subscribes to the states and waits for the 10 that exist, checks the values the client
-decodes, sends a switch command and a button command, and waits for the new switch state. The test
-that starts the script checks that the backend received both commands.
+and the 2 services (play_stream and start_tour, with their argument names) are listed, subscribes to
+the states and waits for the 10 that exist, checks the values the client decodes, sends a switch
+command and a button command, and waits for the new switch state. The test that starts the script
+checks that the backend received both commands. The script does not call a service: the service
+calls are tested over raw sockets in EsphomeServerServicesTest, because the signature of
+execute_service was not read at v46.34.0.
 
 Exit code 0 means everything matched; any other result is a failure, with the reason on stderr.
 
@@ -19,7 +22,9 @@ used here were read in aioesphomeapi v46.34.0 (README: APIClient(..., noise_psk=
 connect(login=True), api_version, device_info(); model.py: APIVersion(major, minor) and the
 DeviceInfo fields) and on its main branch (list_entities_services() returns a tuple of entities and
 services; subscribe_states(on_state), switch_command(key, state) and button_command(key) are
-plain functions, not coroutines).
+plain functions, not coroutines). The attributes read on a service, name and args (each with a
+name), were not read in either place: they are the field names of the message, which the client
+model uses as attribute names. If they are wrong, this script fails and says which one.
 """
 
 import asyncio
@@ -50,6 +55,10 @@ EXPECTED_ENTITY_NAMES = sorted(
         "Default stream",
     ]
 )
+EXPECTED_SERVICES = {
+    "play_stream": ["stream_name", "protocol"],
+    "start_tour": ["duration"],
+}
 STATE_COUNT = 10  # the three buttons have no state
 
 
@@ -64,6 +73,21 @@ async def wait_until(predicate, what: str, timeout: float = 10.0) -> None:
         if time.monotonic() > deadline:
             raise AssertionError(f"timed out waiting for {what}")
         await asyncio.sleep(0.05)
+
+
+def check_services(services) -> None:
+    found = {}
+    for service in services:
+        check(hasattr(service, "name"), f"a listed service has no name attribute: {service!r}")
+        check(hasattr(service, "args"), f"service {service.name!r} has no args attribute")
+        names = []
+        for arg in service.args:
+            check(hasattr(arg, "name"), f"an argument of {service.name!r} has no name attribute: {arg!r}")
+            names.append(arg.name)
+        found[service.name] = names
+    check(found == EXPECTED_SERVICES, f"services are {found!r}, expected {EXPECTED_SERVICES!r}")
+    keys = {service.key for service in services}
+    check(len(keys) == len(found), "two services share a key")
 
 
 async def check_home(client: APIClient, entities) -> None:
@@ -136,10 +160,11 @@ async def run(port: int, name: str, mac: str, home: bool) -> None:
         check(info.manufacturer == "Stream Viewer", f"manufacturer is {info.manufacturer!r}")
 
         entities, services = await client.list_entities_services()
-        check(list(services) == [], f"expected no services yet, got {services!r}")
         if home:
+            check_services(list(services))
             await check_home(client, list(entities))
         else:
+            check(list(services) == [], f"expected no services, got {services!r}")
             check(list(entities) == [], f"expected no entities, got {entities!r}")
     finally:
         await client.disconnect()
