@@ -1,6 +1,8 @@
 package com.tpn.streamviewer.esphome.server
 
 import com.tpn.streamviewer.esphome.DeviceIdentity
+import com.tpn.streamviewer.esphome.entities.FakeHomeBackend
+import com.tpn.streamviewer.esphome.entities.HomeState
 import java.io.File
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -14,33 +16,56 @@ import org.junit.Test
  * installing the pinned client. ESPHOME_PYTHON names the interpreter (default python3).
  */
 class EsphomeInteropTest {
+    private val identity = DeviceIdentity(name = "sv-interop", macAddress = "02:00:00:00:00:01")
+
+    private fun assumeInterop() = assumeTrue(
+        "Set ESPHOME_INTEROP=1 with aioesphomeapi installed to run this",
+        System.getenv("ESPHOME_INTEROP") == "1"
+    )
+
     @Test
     fun `the aioesphomeapi client connects, reads the device and disconnects`() {
-        assumeTrue(
-            "Set ESPHOME_INTEROP=1 with aioesphomeapi installed to run this",
-            System.getenv("ESPHOME_INTEROP") == "1"
-        )
-        val identity = DeviceIdentity(name = "sv-interop", macAddress = "02:00:00:00:00:01")
+        assumeInterop()
         val server = EsphomeServer.start(identity, 0)
         try {
-            val python = System.getenv("ESPHOME_PYTHON") ?: "python3"
-            val process = ProcessBuilder(
-                python,
-                findScript().path,
-                server.port.toString(),
-                identity.name,
-                identity.macAddress
-            ).redirectErrorStream(true).start()
-
-            if (!process.waitFor(90, TimeUnit.SECONDS)) {
-                process.destroyForcibly()
-                fail("The client did not finish in 90 seconds")
-            }
-            val output = process.inputStream.bufferedReader().readText()
-            assertEquals("The client failed:\n$output", 0, process.exitValue())
+            runClient(server)
         } finally {
             server.stop()
         }
+    }
+
+    @Test
+    fun `the aioesphomeapi client lists the entities, reads their states and commands two of them`() {
+        assumeInterop()
+        val backend = FakeHomeBackend().apply {
+            home = HomeState(playing = true, playingNow = "HALL", player = "media3")
+        }
+        val server = EsphomeServer.start(identity, 0, EsphomeServer.Limits(pushIntervalMs = 100L), backend)
+        try {
+            runClient(server, "home")
+            assertEquals(listOf("lowPower:true", "stop"), backend.calls.toList())
+        } finally {
+            server.stop()
+        }
+    }
+
+    private fun runClient(server: EsphomeServer, vararg extra: String) {
+        val python = System.getenv("ESPHOME_PYTHON") ?: "python3"
+        val command = listOf(
+            python,
+            findScript().path,
+            server.port.toString(),
+            identity.name,
+            identity.macAddress
+        ) + extra
+        val process = ProcessBuilder(command).redirectErrorStream(true).start()
+
+        if (!process.waitFor(90, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            fail("The client did not finish in 90 seconds")
+        }
+        val output = process.inputStream.bufferedReader().readText()
+        assertEquals("The client failed:\n$output", 0, process.exitValue())
     }
 
     private fun findScript(): File {
