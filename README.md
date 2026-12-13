@@ -9,7 +9,7 @@ Turn your Android device into a network camera viewer with go2rtc integration an
 > Every request to the web server needs a 6-digit access code, shown on the TV the first time the app starts (hold the select button on the remote to show it again). The server uses **plain HTTP**: the code and the sign-in cookie are not encrypted, so anyone who can watch your network can read them.
 >
 > ❌ **DO NOT** expose this app directly to the internet  
-> ❌ **DO NOT** port forward 9090 to the internet  
+> ❌ **DO NOT** port forward 9090 (or 6053, the Home Assistant port) to the internet  
 > ❌ **DO NOT** use on untrusted networks (public WiFi, etc.)
 >
 > See [SECURITY.md](SECURITY.md).
@@ -27,6 +27,7 @@ Turn your Android device into a network camera viewer with go2rtc integration an
 - Burn-in protection (for displays)
 - Web configuration interface
 - Home Assistant integration via API
+- **Home Assistant (ESPHome) device** - Optional, off by default: the app shows up in Home Assistant as an ESPHome device with entities and services, over an encrypted connection. See [docs/esphome.md](docs/esphome.md)
 - Dynamic camera list API endpoint
 - **Intent-based camera launching** - Launch specific cameras directly via Android intents from Home Assistant or other apps
 - Persistent go2rtc server configuration
@@ -60,6 +61,12 @@ Every route except `/api/health` and `/api/login` needs the access code in an `X
 - `POST /api/default` - Set default camera
 - `GET /api/default` - Get default camera
 
+### Home Assistant (ESPHome)
+- `GET /api/esphome/status` - Switch, device name, port and connected clients (never the key)
+- `POST /api/esphome/settings` - Turn the ESPHome server on or off
+- `GET /api/esphome/key` - Get the encryption key
+- `POST /api/esphome/regenerate-key` - Make a new key and disconnect every client
+
 ### System
 - `GET /api/health` - Health check (no code needed)
 - `POST /api/login`, `POST /api/logout` - Browser sign-in
@@ -88,7 +95,10 @@ See the Home Assistant integration guide for automation examples.
 
 ## Home Assistant Integration
 
-See `home-assistant/README.md` for complete setup instructions including intent-based automation examples.
+There are two ways to connect to Home Assistant. They can be used together.
+
+- **HTTP API and intents:** see `home-assistant/README.md` for complete setup instructions including intent-based automation examples.
+- **ESPHome device:** turn on **Home Assistant (ESPHome)** in the web interface, then add the device in Home Assistant with the encryption key shown there. It gives you buttons, switches, selects and sensors for the app, one tour switch per camera, and the `play_stream` and `start_tour` services. The connection uses port 6053 and release builds accept encrypted connections only. See [docs/esphome.md](docs/esphome.md).
 
 ## Requirements
 
