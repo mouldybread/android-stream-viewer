@@ -12,13 +12,16 @@ import java.util.Random
  * is all zeros (the key ESPHome reserves for a device that has none), is replaced.
  *
  * The key is never logged. [key] gives a new array each time, so a caller can wipe its copy.
+ *
+ * The service and the web routes each make their own store object over the same preferences, so
+ * the lock is shared by every object in the process: two of them cannot both make a first key.
  */
 class EsphomeKeyStore(
     private val store: SecretStore,
     private val random: Random = SecureRandom()
 ) {
     /** The key, made and saved when there is none. */
-    fun key(): ByteArray = synchronized(store) { read() ?: create() }
+    fun key(): ByteArray = synchronized(LOCK) { read() ?: create() }
 
     /** The key as base64, for the page that shows it to the user. */
     fun keyBase64(): String {
@@ -31,7 +34,7 @@ class EsphomeKeyStore(
     }
 
     /** Replaces the key. Clients that use the old one can no longer connect. */
-    fun regenerate(): ByteArray = synchronized(store) {
+    fun regenerate(): ByteArray = synchronized(LOCK) {
         val old = read()
         var fresh = create()
         while (old != null && old.contentEquals(fresh)) fresh = create()
@@ -60,5 +63,7 @@ class EsphomeKeyStore(
     companion object {
         const val KEY_NOISE = "esphome_noise_key"
         const val KEY_SIZE = 32
+
+        private val LOCK = Any()
     }
 }

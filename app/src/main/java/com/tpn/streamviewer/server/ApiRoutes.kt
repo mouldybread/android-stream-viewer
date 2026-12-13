@@ -30,7 +30,11 @@ internal object ApiRoutes {
         "POST /api/settings",
         "GET /api/logs",
         "GET /api/burn-in/status",
-        "POST /api/burn-in/toggle"
+        "POST /api/burn-in/toggle",
+        "GET /api/esphome/status",
+        "POST /api/esphome/settings",
+        "GET /api/esphome/key",
+        "POST /api/esphome/regenerate-key"
     )
 
     private const val TOGGLE_KEY = "/api/camera/{id}/toggle"
