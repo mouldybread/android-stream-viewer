@@ -18,7 +18,6 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -54,12 +53,17 @@ class EsphomeServerNoiseTest {
     private fun rawSocket(server: EsphomeServer): Socket =
         Socket("127.0.0.1", server.port).apply { soTimeout = 5000 }.also { closeables.add(it) }
 
-    @Test
-    fun `an encrypted client says hello and pings`() {
-        val client = client(server())
+    /** Completes the handshake and the hello, which the server requires before anything else. */
+    private fun ready(client: NoiseTestClient) {
         assertTrue(client.handshake())
         client.send(HelloRequest("test", 1, 10))
         assertEquals(MessageIds.HELLO_RESPONSE, client.read()!!.type)
+    }
+
+    @Test
+    fun `an encrypted client says hello and pings`() {
+        val client = client(server())
+        ready(client)
         client.send(PingRequest)
         assertEquals(MessageIds.PING_RESPONSE, client.read()!!.type)
     }
@@ -78,9 +82,7 @@ class EsphomeServerNoiseTest {
     @Test
     fun `the handshake works with a client hello that is not empty`() {
         val client = client(server(), hello = byteArrayOf(1, 2, 3, 4))
-        assertTrue(client.handshake())
-        client.send(HelloRequest("test", 1, 10))
-        assertEquals(MessageIds.HELLO_RESPONSE, client.read()!!.type)
+        ready(client)
     }
 
     @Test
@@ -107,7 +109,7 @@ class EsphomeServerNoiseTest {
         refused.getOutputStream().flush()
         assertEquals(22, refused.getInputStream().readBytes().size)
         val client = client(server)
-        assertTrue(client.handshake())
+        ready(client)
         client.send(PingRequest)
         assertEquals(MessageIds.PING_RESPONSE, client.read()!!.type)
     }
@@ -119,10 +121,7 @@ class EsphomeServerNoiseTest {
         plain.getOutputStream().write(PlainFrames.encode(1, HelloRequest("test", 1, 10).encode()))
         plain.getOutputStream().flush()
         assertEquals(MessageIds.HELLO_RESPONSE, PlainFrameReader(plain.getInputStream()).read()!!.type)
-        val encrypted = client(server)
-        assertTrue(encrypted.handshake())
-        encrypted.send(HelloRequest("test", 1, 10))
-        assertEquals(MessageIds.HELLO_RESPONSE, encrypted.read()!!.type)
+        ready(client(server))
     }
 
     @Test
@@ -195,13 +194,13 @@ class EsphomeServerNoiseTest {
         val server = server()
         val first = client(server)
         val second = client(server)
-        assertTrue(first.handshake())
-        assertTrue(second.handshake())
+        ready(first)
+        ready(second)
         server.disconnectClients()
         assertTrue(first.isClosedByServer())
         assertTrue(second.isClosedByServer())
         val third = client(server)
-        assertTrue(third.handshake())
+        ready(third)
         third.send(PingRequest)
         assertEquals(MessageIds.PING_RESPONSE, third.read()!!.type)
     }
@@ -209,9 +208,7 @@ class EsphomeServerNoiseTest {
     @Test
     fun `the entity list is the same over encryption`() {
         val client = client(server(backend = FakeHomeBackend()))
-        assertTrue(client.handshake())
-        client.send(HelloRequest("test", 1, 10))
-        assertEquals(MessageIds.HELLO_RESPONSE, client.read()!!.type)
+        ready(client)
         client.send(ListEntitiesRequest)
         var count = 0
         while (true) {
@@ -231,6 +228,5 @@ class EsphomeServerNoiseTest {
         current = key.copyOf().also { it[5] = 77 }
         assertFalse(client(server, withKey = old).handshake())
         assertTrue(client(server, withKey = current).handshake())
-        assertNull(null)
     }
 }

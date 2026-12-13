@@ -86,14 +86,17 @@ internal class NoiseSymmetric(protocolName: ByteArray) {
 
     fun encryptAndHash(plaintext: ByteArray): ByteArray {
         val key = k
-        val ciphertext = if (key == null) plaintext else ChaChaPoly.encrypt(key, n++, h, plaintext)
+        val ciphertext = if (key == null) plaintext else ChaChaPoly.encrypt(key, n, h, plaintext)
+        if (key != null) n++
         mixHash(ciphertext)
         return ciphertext
     }
 
     fun decryptAndHash(ciphertext: ByteArray): ByteArray {
         val key = k
-        val plaintext = if (key == null) ciphertext else ChaChaPoly.decrypt(key, n++, h, ciphertext)
+        // The counter moves only after the tag has been checked (Noise, DecryptWithAd).
+        val plaintext = if (key == null) ciphertext else ChaChaPoly.decrypt(key, n, h, ciphertext)
+        if (key != null) n++
         mixHash(ciphertext)
         return plaintext
     }
@@ -131,13 +134,18 @@ class NoiseTransport(private val sendKey: ByteArray, private val receiveKey: Byt
     @Synchronized
     fun encrypt(plaintext: ByteArray): ByteArray {
         if (sendCounter < 0) throw NoiseException("The send counter is used up")
-        return ChaChaPoly.encrypt(sendKey, sendCounter++, ByteArray(0), plaintext)
+        val ciphertext = ChaChaPoly.encrypt(sendKey, sendCounter, ByteArray(0), plaintext)
+        sendCounter++
+        return ciphertext
     }
 
+    /** The counter moves only after the tag has been checked, so a forged frame cannot use up a value. */
     @Synchronized
     fun decrypt(ciphertext: ByteArray): ByteArray {
         if (receiveCounter < 0) throw NoiseException("The receive counter is used up")
-        return ChaChaPoly.decrypt(receiveKey, receiveCounter++, ByteArray(0), ciphertext)
+        val plaintext = ChaChaPoly.decrypt(receiveKey, receiveCounter, ByteArray(0), ciphertext)
+        receiveCounter++
+        return plaintext
     }
 }
 
