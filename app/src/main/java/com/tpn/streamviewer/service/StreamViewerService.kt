@@ -20,6 +20,7 @@ import com.tpn.streamviewer.R
 import com.tpn.streamviewer.data.CameraStore
 import com.tpn.streamviewer.esphome.EsphomeIdentityStore
 import com.tpn.streamviewer.esphome.EsphomeKeyStore
+import com.tpn.streamviewer.esphome.EsphomeMdns
 import com.tpn.streamviewer.esphome.EsphomeSettings
 import com.tpn.streamviewer.esphome.LiveHomeBackend
 import com.tpn.streamviewer.esphome.server.EsphomeServer
@@ -43,7 +44,8 @@ import fi.iki.elonen.NanoHTTPD
  *
  * The ESPHome server uses the Noise key of [EsphomeKeyStore], made the first time the server
  * starts. Plaintext clients are served only in debug builds; a release build accepts encrypted
- * clients only.
+ * clients only. The mDNS record ([EsphomeMdns]) is made after the ESPHome server is listening
+ * and removed before it stops, so Home Assistant never finds a device that is not there.
  */
 class StreamViewerService : Service() {
     private val tag = "StreamViewerService"
@@ -155,13 +157,28 @@ class StreamViewerService : Service() {
         val keys = EsphomeKeyStore(secrets)
         // Make the key now, so it exists before the first client and before the page shows it.
         keys.key().fill(0)
-        return EsphomeServer.start(
-            EsphomeIdentityStore(secrets).identity(),
+        val identity = EsphomeIdentityStore(secrets).identity()
+        val server = EsphomeServer.start(
+            identity,
             EsphomeSettings.PORT,
             EsphomeServer.Limits(allowPlaintext = BuildConfig.DEBUG),
             LiveHomeBackend { ServerHolder.server?.homeBackend() },
             noiseKey = { keys.key() }
         ) { Log.i("EsphomeServer", it) }
+
+        // After the server is listening. start() reports its own problems and does not throw.
+        val mdns = EsphomeMdns(applicationContext) { Log.i("EsphomeMdns", it) }
+        mdns.start(identity, EsphomeSettings.PORT)
+
+        return object : ManagedServer {
+            override val isAlive: Boolean get() = server.isAlive
+
+            override fun stop() {
+                // First, so Home Assistant stops finding a device that is going away.
+                mdns.stop()
+                server.stop()
+            }
+        }
     }
 
     private fun promoteToForeground() {
