@@ -45,4 +45,14 @@ class ApiRoutesTest {
         assertTrue("POST /api/stop" in ApiRoutes.ROUTES)
         assertTrue("POST /api/tour/stop" in ApiRoutes.ROUTES)
     }
+
+    @Test
+    fun theEsphomeRoutesHaveTheirMethods() {
+        assertEquals(setOf("GET"), ApiRoutes.allowedMethods("/api/esphome/status"))
+        assertEquals(setOf("POST"), ApiRoutes.allowedMethods("/api/esphome/settings"))
+        assertEquals(setOf("GET"), ApiRoutes.allowedMethods("/api/esphome/key"))
+        assertEquals(setOf("POST"), ApiRoutes.allowedMethods("/api/esphome/regenerate-key"))
+        assertNull(ApiRoutes.allowedMethods("/api/esphome"))
+        assertNull(ApiRoutes.allowedMethods("/api/esphome/status/"))
+    }
 }
