@@ -53,7 +53,9 @@ data class HomeState(
     val lowPower: Boolean = false,
     val player: String = "",
     val tourInterval: Int = HomeEntities.DEFAULT_TOUR_INTERVAL,
-    val defaultStream: String? = null
+    val defaultStream: String? = null,
+    /** The enabled flag of each saved camera, by camera id (CP5). */
+    val cameraEnabled: Map<String, Boolean> = emptyMap()
 )
 
 /**
@@ -87,6 +89,15 @@ interface HomeBackend {
      * protocol that is not valid, is refused. The default does nothing, for a backend with no screen.
      */
     fun playStream(name: String, protocol: String) {}
+
+    /** The saved cameras, in their saved order (CP5). The default has none. */
+    fun cameras(): List<CameraInfo> = emptyList()
+
+    /** Enables or disables a saved camera for the tour, as POST /api/camera/{id}/toggle does (CP5). */
+    fun setCameraEnabled(id: String, enabled: Boolean) {}
+
+    /** Plays the saved camera with this stream name, with the protocol saved for it (CP5). */
+    fun showCamera(streamName: String) {}
 }
 
 /** One entity: how it is listed, what state it reports, and which command it accepts. */
@@ -172,17 +183,26 @@ class NumberEntity(
     }
 }
 
-/** A choice from a list. A value that is not in the list is ignored. */
+/**
+ * A choice from a list. A value that is not in the list is ignored. When [missing] says so for the
+ * current state, the state is sent with `missing_state` set (the client shows it as unknown), which
+ * is how the Show camera select says that nothing it offers is playing.
+ */
 class SelectEntity(
     objectId: String,
     name: String,
     category: EntityCategory = EntityCategory.NONE,
     val options: List<String>,
     private val read: (HomeState) -> String,
+    private val missing: (HomeState) -> Boolean = { false },
     private val write: (String) -> Unit
 ) : Entity(objectId, name, category) {
     override fun info(): Message = ListEntitiesSelectResponse(header(), options)
-    override fun state(home: HomeState): Message = SelectStateResponse(key, read(home))
+
+    override fun state(home: HomeState): Message {
+        if (missing(home)) return SelectStateResponse(key, "", missingState = true)
+        return SelectStateResponse(key, read(home))
+    }
 
     override fun command(message: EntityCommand, home: HomeState): Boolean {
         if (message !is SelectCommandRequest || message.key != key) return false

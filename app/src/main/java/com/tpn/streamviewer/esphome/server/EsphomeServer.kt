@@ -1,6 +1,7 @@
 package com.tpn.streamviewer.esphome.server
 
 import com.tpn.streamviewer.esphome.DeviceIdentity
+import com.tpn.streamviewer.esphome.entities.CameraEntities
 import com.tpn.streamviewer.esphome.entities.Entity
 import com.tpn.streamviewer.esphome.entities.HomeBackend
 import com.tpn.streamviewer.esphome.entities.HomeEntities
@@ -37,30 +38,38 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The plaintext ESPHome native API server (CP2, CP3 and CP4 of #42). It has no Android types.
+ * The plaintext ESPHome native API server (CP2 to CP5 of #42). It has no Android types.
  *
  * A client must open with a hello. After that it can ask for the device info and the capabilities,
  * ping, list the entities and services, subscribe to states, command an entity, call a service,
  * and disconnect. Anything else it sends, with an id this server does not know, is ignored, as
  * ESPHome does.
  *
- * With a [HomeBackend] the server lists the entities of [HomeEntities] and the services of
- * [HomeServices], the services after the entities and before the end of the list. A client that
- * has subscribed gets every state at once, then only the states that changed, checked every
- * [Limits.pushIntervalMs] and right after one of its own commands or service calls. Without a
- * backend the list is empty.
+ * With a [HomeBackend] the server lists the entities of [HomeEntities] and [CameraEntities] and
+ * the services of [HomeServices], the services after the entities and before the end of the list.
+ * A client that has subscribed gets every state at once, then only the states that changed,
+ * checked every [Limits.pushIntervalMs] and right after one of its own commands or service calls.
+ * Without a backend the list is empty.
+ *
+ * The protocol has no message for a changed entity list, so the server compares the list with the
+ * one each subscribed client was given, at the same pace, and closes a client whose list no longer
+ * matches (a camera was added, renamed or removed). The client connects again and lists the new
+ * one.
  *
  * A client is closed, without telling it why, when it: sends anything but a hello first, sends a
  * second hello, sends a frame that is not valid or too large, sends a command or service call
- * whose payload is not valid, goes silent for longer than the limits allow, or arrives when
- * [Limits.maxClients] are already connected. The timeouts are per read, so a client that sends one
- * byte at a time can hold a slot; with a few slots and a local network that is accepted. A command
- * for a key that is not in the client's entity list, or that the entity refuses, is ignored, and
- * so is a service call for a key that is not in the client's service list or that the service
- * refuses. No answer is sent for a service call: the services do not support a response.
+ * whose payload is not valid, goes silent for longer than the limits allow, has a list that is out
+ * of date, or arrives when [Limits.maxClients] are already connected. The timeouts are per read,
+ * so a client that sends one byte at a time can hold a slot; with a few slots and a local network
+ * that is accepted. A command for a key that is not in the client's entity list, or that the
+ * entity refuses, is ignored, and so is a service call for a key that is not in the client's
+ * service list or that the service refuses. No answer is sent for a service call: the services do
+ * not support a response.
  *
  * It is a [ManagedServer], so the service restarts it with the supervisor that restarts the web
  * server: [isAlive] turns false if the listener dies, and [start] throws when the port is busy.
@@ -93,6 +102,9 @@ class EsphomeServer private constructor(
 
         /** The services as this client last listed them. Guarded by the session. */
         var services: List<UserService> = emptyList()
+
+        /** A digest of the entity and service list this client was given. Guarded by the session. */
+        var layout: ByteArray? = null
 
         /** The last state message sent for each key. Guarded by the session. */
         val lastSent = HashMap<Int, ByteArray>()
@@ -248,16 +260,36 @@ class EsphomeServer private constructor(
         return true
     }
 
-    private fun buildEntities(): List<Entity> = backend?.let { HomeEntities.build(it) } ?: emptyList()
+    /**
+     * The entities of the home and of the saved cameras. If two have the same key, the first is
+     * kept: a client could not tell them apart.
+     */
+    private fun buildEntities(): List<Entity> =
+        backend?.let { (HomeEntities.build(it) + CameraEntities.build(it)).distinctBy { entity -> entity.key } }
+            ?: emptyList()
 
     private fun buildServices(): List<UserService> = backend?.let { HomeServices.build(it) } ?: emptyList()
+
+    /** A digest of how the entities and services are listed, so two lists can be compared. */
+    private fun layoutOf(entities: List<Entity>, services: List<UserService>): ByteArray {
+        val digest = MessageDigest.getInstance("SHA-256")
+        fun add(bytes: ByteArray) {
+            digest.update(ByteBuffer.allocate(4).putInt(bytes.size).array())
+            digest.update(bytes)
+        }
+        for (entity in entities) add(entity.info().encode())
+        for (service in services) add(service.info().encode())
+        return digest.digest()
+    }
 
     private fun listEntities(session: Session) {
         val entities = buildEntities()
         val services = buildServices()
+        val layout = layoutOf(entities, services)
         synchronized(session) {
             session.entities = entities
             session.services = services
+            session.layout = layout
             session.lastSent.clear()
         }
         for (entity in entities) send(session.out, entity.info())
@@ -268,15 +300,31 @@ class EsphomeServer private constructor(
     private fun subscribe(session: Session) {
         synchronized(session) {
             if (session.entities.isEmpty()) session.entities = buildEntities()
+            if (session.layout == null) session.layout = layoutOf(session.entities, buildServices())
             session.lastSent.clear()
             session.subscribed = true
         }
         pushStates(session, force = true)
     }
 
+    /** Whether the list this subscribed client was given is no longer the list the app would give now. */
+    private fun listChanged(session: Session): Boolean {
+        if (!session.subscribed) return false
+        val current = layoutOf(buildEntities(), buildServices())
+        return synchronized(session) {
+            val listed = session.layout
+            listed != null && !listed.contentEquals(current)
+        }
+    }
+
     /** Sends the state of every entity that has one: all of them when [force], else those that changed. */
     private fun pushStates(session: Session, force: Boolean) {
         val home = backend ?: return
+        if (!force && listChanged(session)) {
+            log("A client was closed: the entity list changed")
+            closeQuietly(session.socket)
+            return
+        }
         synchronized(session) {
             if (!session.subscribed) return
             val state = home.readState()
