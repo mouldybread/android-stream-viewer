@@ -21,6 +21,7 @@ import com.tpn.streamviewer.data.CameraStore
 import com.tpn.streamviewer.esphome.EsphomeIdentityStore
 import com.tpn.streamviewer.esphome.EsphomeKeyStore
 import com.tpn.streamviewer.esphome.EsphomeMdns
+import com.tpn.streamviewer.esphome.EsphomeRuntime
 import com.tpn.streamviewer.esphome.EsphomeSettings
 import com.tpn.streamviewer.esphome.LiveHomeBackend
 import com.tpn.streamviewer.esphome.server.EsphomeServer
@@ -46,6 +47,11 @@ import fi.iki.elonen.NanoHTTPD
  * starts. Plaintext clients are served only in debug builds; a release build accepts encrypted
  * clients only. The mDNS record ([EsphomeMdns]) is made after the ESPHome server is listening
  * and removed before it stops, so Home Assistant never finds a device that is not there.
+ *
+ * The page switches the ESPHome server through [EsphomeRuntime]: the web route saves the switch
+ * and calls [EsphomeRuntime.onSettingsChanged], which this service answers with a reconcile on
+ * the main thread. While the server runs it is in [EsphomeRuntime.link], so the page can show the
+ * clients and close them when the key changes.
  */
 class StreamViewerService : Service() {
     private val tag = "StreamViewerService"
@@ -90,6 +96,10 @@ class StreamViewerService : Service() {
                 }
             }
         )
+        // The web route calls this from its own thread; the supervisor must run on the main one.
+        EsphomeRuntime.onSettingsChanged = {
+            handler.post { if (!destroyed) esphomeSupervisor.reconcile() }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -107,8 +117,10 @@ class StreamViewerService : Service() {
         periodicCheck?.let { handler.removeCallbacks(it) }
         periodicCheck = null
         ServerHolder.display.onNeedDisplay = {}
+        EsphomeRuntime.onSettingsChanged = null
         esphomeSupervisor.shutdown()
         supervisor.shutdown()
+        EsphomeRuntime.link = null
         super.onDestroy()
     }
 
@@ -165,6 +177,8 @@ class StreamViewerService : Service() {
             LiveHomeBackend { ServerHolder.server?.homeBackend() },
             noiseKey = { keys.key() }
         ) { Log.i("EsphomeServer", it) }
+        // The page reads the client count and closes the clients through this link.
+        EsphomeRuntime.link = server
 
         // After the server is listening. start() reports its own problems and does not throw.
         val mdns = EsphomeMdns(applicationContext) { Log.i("EsphomeMdns", it) }
@@ -174,6 +188,7 @@ class StreamViewerService : Service() {
             override val isAlive: Boolean get() = server.isAlive
 
             override fun stop() {
+                if (EsphomeRuntime.link === server) EsphomeRuntime.link = null
                 // First, so Home Assistant stops finding a device that is going away.
                 mdns.stop()
                 server.stop()

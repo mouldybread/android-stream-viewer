@@ -29,12 +29,15 @@ data class DeviceIdentity(
  * `stream-viewer-` and four hex digits (a valid ESPHome device name, at most 31 characters). The
  * MAC address is random, with the locally administered bit set and the multicast bit clear, so
  * it cannot clash with a real device. A stored value that is not in that form is replaced.
+ *
+ * The service and the web routes each make their own store object over the same preferences, so
+ * the lock is shared by every object in the process.
  */
 class EsphomeIdentityStore(
     private val store: SecretStore,
     private val random: Random = SecureRandom()
 ) {
-    fun identity(): DeviceIdentity = synchronized(store) {
+    fun identity(): DeviceIdentity = synchronized(LOCK) {
         val name = store.getString(KEY_NAME)?.takeIf { NAME_FORMAT.matches(it) }
             ?: newName().also { store.putString(KEY_NAME, it) }
         val mac = store.getString(KEY_MAC)?.takeIf { MAC_FORMAT.matches(it) }
@@ -61,5 +64,6 @@ class EsphomeIdentityStore(
 
         private val NAME_FORMAT = Regex("stream-viewer-[0-9a-f]{4}")
         private val MAC_FORMAT = Regex("[0-9A-F]{2}(:[0-9A-F]{2}){5}")
+        private val LOCK = Any()
     }
 }

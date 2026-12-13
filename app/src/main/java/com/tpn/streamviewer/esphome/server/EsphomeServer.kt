@@ -1,6 +1,7 @@
 package com.tpn.streamviewer.esphome.server
 
 import com.tpn.streamviewer.esphome.DeviceIdentity
+import com.tpn.streamviewer.esphome.EsphomeLink
 import com.tpn.streamviewer.esphome.entities.CameraEntities
 import com.tpn.streamviewer.esphome.entities.Entity
 import com.tpn.streamviewer.esphome.entities.HomeBackend
@@ -89,6 +90,8 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * It is a [ManagedServer], so the service restarts it with the supervisor that restarts the web
  * server: [isAlive] turns false if the listener dies, and [start] throws when the port is busy.
+ * It is also an [EsphomeLink], which is how the page shows the client count and disconnects the
+ * clients when the key changes.
  */
 class EsphomeServer private constructor(
     private val serverSocket: ServerSocket,
@@ -97,7 +100,7 @@ class EsphomeServer private constructor(
     private val backend: HomeBackend?,
     private val noiseKey: (() -> ByteArray?)?,
     private val log: (String) -> Unit
-) : ManagedServer {
+) : ManagedServer, EsphomeLink {
 
     data class Limits(
         val maxClients: Int = 4,
@@ -147,6 +150,10 @@ class EsphomeServer private constructor(
     override val isAlive: Boolean
         get() = !stopped && !serverSocket.isClosed && acceptThread.isAlive
 
+    /** The clients that have chosen how to talk (the first byte has been read). */
+    override val clientCount: Int
+        get() = sessions.values.count { it.channel != null }
+
     override fun stop() {
         stopped = true
         publishThread.interrupt()
@@ -160,7 +167,7 @@ class EsphomeServer private constructor(
     }
 
     /** Closes every connected client and keeps listening. Used when the key changes. */
-    fun disconnectClients() {
+    override fun disconnectClients() {
         for (socket in clientsSnapshot()) closeQuietly(socket)
     }
 

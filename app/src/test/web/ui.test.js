@@ -364,7 +364,7 @@ test('every icon the page, the row builder and app.js use has a style rule', () 
 
 test('the scripts a page loads come in the order they need', () => {
     const order = [...read('index.html').matchAll(/<script\s+src="([^"]+)"/g)].map((m) => m[1]);
-    assert.deepEqual(order, ['theme.js', 'util.js', 'sync.js', 'actions.js', 'app.js']);
+    assert.deepEqual(order, ['theme.js', 'util.js', 'sync.js', 'actions.js', 'app.js', 'esphome.js']);
 });
 
 test('the sign-in page only loads files that need no session', () => {
@@ -372,7 +372,7 @@ test('the sign-in page only loads files that need no session', () => {
     assert.match(login, /href="style\.css"/);
     assert.match(login, /src="theme\.js"/);
     assert.match(login, /src="login\.js"/);
-    assert.ok(!/util\.js|sync\.js|actions\.js|app\.js/.test(login), 'login.html must not load files that need a session');
+    assert.ok(!/util\.js|sync\.js|actions\.js|app\.js|esphome\.js/.test(login), 'login.html must not load files that need a session');
 });
 
 test('the status bar is the only place messages go', () => {

@@ -91,6 +91,41 @@
         <div class="hint hint-top">💡 A change applies to the next camera that starts. Media3 needs go2rtc's RTSP port (8554) to be reachable from the device.</div>
     </div>
 
+    <div class="section" id="esphome-section">
+        <h2>🏠 Home Assistant (ESPHome)</h2>
+        <div class="tile-row">
+            <div class="tile">
+                <span class="tile-label">ESPHome API</span>
+                <label class="check-label" for="esphome-toggle">
+                    <input type="checkbox" id="esphome-toggle">
+                    <span id="esphome-state">Checking&hellip;</span>
+                </label>
+            </div>
+            <div class="tile">
+                <span class="tile-label">Device name</span>
+                <div class="tile-value" id="esphome-name">&mdash;</div>
+            </div>
+            <div class="tile">
+                <span class="tile-label">Port</span>
+                <div class="tile-value" id="esphome-port">&mdash;</div>
+            </div>
+            <div class="tile">
+                <span class="tile-label">Connected clients</span>
+                <div class="tile-value" id="esphome-clients">&mdash;</div>
+            </div>
+        </div>
+        <div class="form-group">
+            <label for="esphome-key">Encryption key</label>
+            <input type="text" id="esphome-key" class="hidden" readonly autocomplete="off" autocapitalize="off" spellcheck="false">
+        </div>
+        <div class="button-row">
+            <button type="button" id="esphome-show" class="secondary"><span class="icon icon-eye" aria-hidden="true"></span>Show key</button>
+            <button type="button" id="esphome-copy" class="secondary"><span class="icon icon-copy" aria-hidden="true"></span>Copy key</button>
+            <button type="button" id="esphome-regenerate" class="danger">Regenerate key</button>
+        </div>
+        <div class="hint hint-top">💡 In Home Assistant, add the device under Settings, Devices &amp; services, ESPHome, and paste the key when it asks. A shown key is hidden again after a minute. A new key disconnects Home Assistant until you give it the new one. If the switch stays on Starting, port 6053 may be in use.</div>
+    </div>
+
     <div class="section">
         <h2>📋 Device Logs</h2>
         <div class="button-row">
@@ -139,5 +174,6 @@
 <script src="sync.js"></script>
 <script src="actions.js"></script>
 <script src="app.js"></script>
+<script src="esphome.js"></script>
 </body>
 </html>
