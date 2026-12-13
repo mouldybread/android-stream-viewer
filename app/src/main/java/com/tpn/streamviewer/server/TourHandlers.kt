@@ -23,7 +23,7 @@ internal class TourHandlers(
         val text = extractPostData(session)
         val json = if (text.isNullOrBlank()) JSONObject() else JsonBody.parseObject(text)
         val duration = JsonBody.optInt(
-            json, "duration", DEFAULT_DURATION_SECONDS, MIN_DURATION_SECONDS, MAX_DURATION_SECONDS
+            json, "duration", TourInterval.read(state.appPrefs), MIN_DURATION_SECONDS, MAX_DURATION_SECONDS
         )
         val enabled = cameras.loadCameras().filter { it.enabled }
         if (enabled.isEmpty()) {
@@ -62,7 +62,6 @@ internal class TourHandlers(
     }
 
     companion object {
-        private const val DEFAULT_DURATION_SECONDS = 10
         private const val MIN_DURATION_SECONDS = 1
         private const val MAX_DURATION_SECONDS = 3600
     }

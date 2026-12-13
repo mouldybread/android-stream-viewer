@@ -73,6 +73,7 @@ internal class StreamHandlers(
             put("displayAttached", state.isDisplayAttached())
             put("player", state.playerSettings.player.id)
             put("lowPower", state.playerSettings.lowPower)
+            put("tourInterval", TourInterval.read(state.appPrefs))
             put("playback", PlaybackJson.toJson(state.playbackMetrics()))
         }
         return newFixedLengthResponse(Response.Status.OK, "application/json", status.toString())
