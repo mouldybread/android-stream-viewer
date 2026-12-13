@@ -13,7 +13,7 @@ The app speaks the ESPHome native API and advertises itself over mDNS, so Home A
 - The key shown in the UI is the ESPHome Noise encryption key: 32 random bytes, base64.
 - Release builds accept encrypted connections only. Plaintext is for debug builds and the CI client.
 - The feature is off by default (`EsphomeSettings.enabled`). Turning it off closes the port and removes the mDNS record.
-- The setting and, later, the key live in the same private preferences file as the access code (`PrefsSecretStore`, file `remote_access`, excluded from backup).
+- The setting, the device name and MAC address, and later the key live in the same private preferences file as the access code (`PrefsSecretStore`, file `remote_access`, excluded from backup).
 
 ## What is supported
 
@@ -64,7 +64,7 @@ Read on 13 December 2026:
 | `api.proto` | same commit | `esphome/components/api/api.proto` |
 | CI client | `aioesphomeapi` 46.34.0 (latest release) | GitHub releases, `aioesphomeapi/core.py` at tag `v46.34.0` |
 
-The version 1.20 was read on `dev`, not on the 2026.11.3 tag. Home Assistant only disconnects on a different major version; a different minor version only logs a warning, so the risk is low. CP2 checks the value against the release tag before it is shipped.
+The version 1.20 was read on `dev`, not on the 2026.11.3 tag: the file at the tag was cut off before the hello handler, so the value at the tag is not checked. Home Assistant only disconnects on a different major version; a different minor version only logs a warning, so the risk is low. CP9 checks it with a real Home Assistant.
 
 ## Framing
 
@@ -130,13 +130,28 @@ CP1 has the codecs for the messages below and nothing else; the entity, command 
 
 The codecs follow these rules: a zero number, a false flag and an empty string are not written (proto3); every string and byte field has a limit; text must be valid UTF-8; unknown fields are skipped; groups, a number over ten bytes, a 32-bit number that does not fit, and a field cut short are refused; a plaintext frame is limited to 64 KiB. `DeviceInfoResponse` refuses a MAC address that is not like `AA:BB:CC:DD:EE:FF`.
 
+## Server behaviour (built in CP2)
+
+`EsphomeServer` is a plain JVM class. The service runs it under a second `ServerSupervisor` (the one that runs the web server), so a busy port is retried with the same backoff.
+
+- A client must open with a hello. It is answered with the API version, the release string and the device name. Until then nothing else is answered.
+- After the hello: device info, an empty capabilities answer, ping, the entity list (empty until CP3), a state subscription (no answer needed until CP3), and disconnect. An id the server does not know is ignored, as ESPHome does.
+- A client is closed without a reason when it sends anything but a hello first, a second hello, a frame that is not valid or over 64 KiB, a known message with a bad payload, or nothing for too long. At most 4 clients are served; a fifth is closed at once.
+- Time limits: 30 s for each read until the hello has arrived, then 120 s of silence. Home Assistant's client pings every 20 s. The limits are per read, so a client that sends one byte at a time can hold a slot, which is accepted on a local network.
+- The log holds events (a client was closed, and the kind of reason), never what a client sent.
+- The device name is `stream-viewer-` and four hex digits. The MAC address is random, locally administered and not multicast. Both are made once and kept. The model is "Android app", the manufacturer "Stream Viewer", and `esphome_version` is the release followed.
+
 ## Facts that shape the code
 
-- `keepalive_interval`: the ESPHome device pings after the idle time and drops a client that has not answered within the smaller of 1.5 times the interval and 300 s.
+Read from `api_connection.cpp` at the 2026.11.3 tag (the file is cut off before the hello handler) and from `api.proto`:
+
+- Keepalive: the ESPHome device sends a ping after the idle time (`KEEPALIVE_TIMEOUT_MS`) and drops a client that has not answered within 2.5 times that. `keepalive_interval` in the hello says the idle time when it is not the default.
+- Handshake: ESPHome drops a client that has not finished the hello within 60 s. The time starts at the connection, and a ping before the hello does not restart it. This server uses 30 s per read.
+- Entity keys are `get_object_id_hash()` of the entity, the hash of its object id. CP3 follows this so a key does not change between runs.
 - Entity messages carry `key` (a `fixed32`) and `name`. A key is unique only within its platform and device. The `object_id` field is deprecated, so the entity name and key do the work.
-- A client at API 1.15 or newer asks `DeviceCapabilitiesRequest` and reads the feature flags from the answer instead of from `DeviceInfoResponse`. CP2 answers with an empty `DeviceCapabilitiesResponse`, meaning no optional feature.
+- A client at API 1.15 or newer asks `DeviceCapabilitiesRequest` and reads the feature flags from the answer instead of from `DeviceInfoResponse`. The server answers with an empty `DeviceCapabilitiesResponse`, meaning no optional feature.
 - If anything fails in the first two steps (hello and its answer), both sides close the connection at once and no disconnect message is sent.
-- `aioesphomeapi` knows a well-known all-zero key that unprovisioned devices accept so the real key can be set. We are always provisioned, so we never accept it. Home Assistant also uses a deliberately wrong key to make a device send its hello; CP6 must read the ESPHome Noise frame helper to see exactly what the server sends after a failed handshake before it writes this part.
+- When a device has no encryption key and the client opens with a Noise hello, ESPHome switches the connection to Noise with a key of 32 zero bytes, so a key can be set without being sent in plaintext. We are always provisioned, so we never accept that key. `aioesphomeapi` has the same constant (`ZERO_NOISE_PSK`). Home Assistant also uses a deliberately wrong key to make a device send its hello; CP6 must read the ESPHome Noise frame helper to see exactly what the server sends after a failed handshake before it writes this part.
 
 ## Still to read
 
