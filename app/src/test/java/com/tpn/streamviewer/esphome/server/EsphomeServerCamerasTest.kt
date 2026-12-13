@@ -211,6 +211,7 @@ class EsphomeServerCamerasTest {
         backend.cameraList = backend.cameraList + CameraInfo("id3", "Garage", "GARAGE", true)
         assertNull(client.read())
         val (_, frames) = listed(server)
-        assertEquals(21, frames.size)
+        // 13 entities, the select and 3 switches, 2 services, and done.
+        assertEquals(20, frames.size)
     }
 }

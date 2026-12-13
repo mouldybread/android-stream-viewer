@@ -20,6 +20,7 @@ The app speaks the ESPHome native API and advertises itself over mDNS, so Home A
 
 - One TCP server on port 6053, a few clients at most.
 - Entities from the table below, pushed to every subscribed client when they change.
+- A Show camera select and a Tour switch for each saved camera.
 - Two user-defined services: `play_stream` and `start_tour`.
 - Discovery through mDNS.
 
@@ -50,7 +51,12 @@ Keys come from a fixed object id for each entity, so they do not change between 
 | `protocol` | Protocol | text sensor | diagnostic | `/api/status` `protocol` |
 | `default_stream` | Default stream | select | config | `/api/default` |
 
-CP5 adds one switch per camera and a "Show camera" select.
+When there is at least one saved camera, CP5 adds these after the thirteen:
+
+| Object id | Name | Kind | Category | HTTP API it matches |
+|---|---|---|---|---|
+| `show_camera` | Show camera | select | none | `POST /api/config` |
+| `camera_` and the camera id | `Tour: ` and the camera name | switch, one per camera | none | `POST /api/camera/{id}/toggle` |
 
 Commands act on the same state and callbacks as the HTTP routes. A command that needs the screen follows the 202 rule of the HTTP API: it is kept and runs when the screen opens.
 
@@ -104,23 +110,23 @@ Ids are from `aioesphomeapi` v46.34.0 `MESSAGE_TYPE_TO_PROTO`. Those marked * we
 | 11* | ListEntitiesRequest | client to server | CP2, CP3 |
 | 12* | ListEntitiesBinarySensorResponse | server to client | CP3 |
 | 16* | ListEntitiesSensorResponse (not used) | server to client | not used |
-| 17* | ListEntitiesSwitchResponse | server to client | CP3 |
+| 17* | ListEntitiesSwitchResponse | server to client | CP3, CP5 |
 | 18* | ListEntitiesTextSensorResponse | server to client | CP3 |
 | 19* | ListEntitiesDoneResponse | server to client | CP2, CP3 |
 | 20* | SubscribeStatesRequest | client to server | CP2, CP3 |
 | 21* | BinarySensorStateResponse | server to client | CP3 |
-| 26* | SwitchStateResponse | server to client | CP3 |
+| 26* | SwitchStateResponse | server to client | CP3, CP5 |
 | 27* | TextSensorStateResponse | server to client | CP3 |
-| 33* | SwitchCommandRequest | client to server | CP3 |
+| 33* | SwitchCommandRequest | client to server | CP3, CP5 |
 | 41* | ListEntitiesServicesResponse | server to client | CP4 |
 | 42* | ExecuteServiceRequest | client to server | CP4 |
 | 131* | ExecuteServiceResponse | server to client | not sent (see Services) |
 | 49* | ListEntitiesNumberResponse | server to client | CP3 |
 | 50* | NumberStateResponse | server to client | CP3 |
 | 51* | NumberCommandRequest | client to server | CP3 |
-| 52* | ListEntitiesSelectResponse | server to client | CP3 |
-| 53* | SelectStateResponse | server to client | CP3 |
-| 54* | SelectCommandRequest | client to server | CP3 |
+| 52* | ListEntitiesSelectResponse | server to client | CP3, CP5 |
+| 53* | SelectStateResponse | server to client | CP3, CP5 |
+| 54* | SelectCommandRequest | client to server | CP3, CP5 |
 | 61* | ListEntitiesButtonResponse | server to client | CP3 |
 | 62* | ButtonCommandRequest | client to server | CP3 |
 | 149* | DeviceCapabilitiesRequest | client to server | CP2 |
@@ -174,13 +180,13 @@ The protocol sets no limit on the select and text state strings. This server wri
 ## How the entities work (built in CP3)
 
 - **Keys.** An entity's key is the FNV-1 hash (32 bits) of its object id, so it is the same on every run and for every client. ESPHome documents FNV-1 for its own ids; a client treats a key as an opaque number, and a test checks that the 13 keys are different.
-- **Listing.** Each `ListEntitiesRequest` builds the list again, so the select options (the cameras) are current. The client's list is remembered, and commands and states use it.
+- **Listing.** Each `ListEntitiesRequest` builds the list again, so the select options (the cameras) are current. The client's list is remembered, and commands and states use it. A list that goes out of date while a client is subscribed is handled in CP5, below.
 - **States.** After `SubscribeStatesRequest` the client gets the state of every entity that has one (10 of the 13; buttons have none). After that it gets only the states that changed. The server checks every second (`Limits.pushIntervalMs`) and right after a command from that client, by comparing the encoded message with the last one sent. Polling was chosen instead of a hook in every place a setting can change, so a change made on the device or over HTTP reaches Home Assistant up to a second later.
 - **Commands.** A command for a key that is not in the client's list is ignored, as is one the entity refuses. The tour interval accepts a finite number from 5 to 3600 and rounds it. A select accepts only a listed option. A command whose payload is not valid closes the connection.
 - **No setting is stored by the entities themselves.** The backend stores them: burn-in, player and low-power use the same preferences as the HTTP routes. The tour interval has no HTTP counterpart as a saved value (the route takes it with each request), so it is saved in the app preferences as `esphome_tour_interval` (default 10 s). The Start tour button uses it.
 - **Default stream.** The select offers `None` and the stream names of the saved cameras. `None` clears the default stream; a camera named `None` is not offered.
 - **Categories.** The five settings (burn-in, low-power, player, tour interval, default stream) are config entities; Protocol and Screen open are diagnostic. Home Assistant shows these apart from the main controls.
-- **One backend.** `HomeBackend` is what the entities read and do. `HomeControls` implements it inside the web server, on the same state and with the same screen callbacks as the routes (the 202 rule applies: a command the screen cannot take is kept, and the log says so). It repeats the few lines of each action instead of calling the route handlers, which take HTTP sessions and give HTTP responses; the repeated actions are stop, tour start and stop, burn-in, playing a camera, and the default stream. `LiveHomeBackend` finds the web server's controls each time, so the two servers restart separately; with no web server it reports defaults and ignores commands.
+- **One backend.** `HomeBackend` is what the entities read and do. `HomeControls` implements it inside the web server, on the same state and with the same screen callbacks as the routes (the 202 rule applies: a command the screen cannot take is kept, and the log says so). It repeats the few lines of each action instead of calling the route handlers, which take HTTP sessions and give HTTP responses; the repeated actions are stop, tour start and stop, burn-in, playing a camera, setting a camera's enabled flag, and the default stream. `LiveHomeBackend` finds the web server's controls each time, so the two servers restart separately; with no web server it reports defaults and ignores commands.
 
 ## Service messages (built in CP4)
 
@@ -206,13 +212,24 @@ ServiceArgType: 0 bool, 1 int, 2 float, 3 string, 4 to 7 the arrays. SupportsRes
 - **`start_tour`** has `duration` (int, optional, default 0). 0 means the Tour interval setting; any other value must be from 5 to 3600, the range of the Tour interval entity. The HTTP route accepts 1 to 3600; the service uses the narrower range so that the entity and the service agree.
 - **Not verified.** Whether Home Assistant uses the `optional` and `default_value` fields to make an argument optional in its UI is not known; if it does not, it asks for every value, and the server handles that.
 
+## Camera entities (built in CP5)
+
+No new message: the entities use the switch and select messages above. `SelectStateResponse.missing_state` (field 3) is used for the first time.
+
+- **Only with a camera.** With no saved camera there are no camera entities, because a select with no options is of no use. The Home Assistant entities then do not exist until the first camera is saved.
+- **Tour switch.** One switch for each saved camera. Its state is the camera's enabled flag, and a command sets it, under the same repository lock as `POST /api/camera/{id}/toggle` but to a value, not flipped. The tour uses the enabled cameras, so the switch is a camera's place in the tour. The name is `Tour: ` and the camera name (the stream name when the name is blank); a name over 120 bytes is cut at a character. The object id is `camera_` and the camera id, so the key does not change when the camera is renamed. A camera whose id would make the object id longer than 120 bytes, or whose id or stream name is empty, is left out; of two cameras with the same id only the first is listed.
+- **Show camera.** One select. Its options are the stream names of the saved cameras (each once, like the Default stream select), and a choice plays that camera through `playStream` with the protocol saved for the camera. Choosing the camera that is already playing does nothing. Its state is the stream that is playing; when nothing is playing, or what is playing is not one of the options, the state is sent with `missing_state` set and no text, which a client shows as unknown. The names are stream names, not camera names, because two cameras can have the same name and each stream name is one option.
+- **Entity list check.** The protocol has no message for a changed entity list; an ESP device that adds an entity restarts. So the server compares the list each subscribed client was given (a SHA-256 digest of every list message, entities and services) with the list the app would give now, every second and after a command or service call. If they differ (a camera was added, renamed or removed, a select has other options, a name changed) the client is closed and connects again, and lists the new one. A client that listed but has not subscribed is left alone, because it has not started to use the list. This also covers the Default stream select, whose options are the cameras.
+- **Equal keys.** If two entities of the home and the cameras ever had the same key, the first is listed and the later one is dropped, so a client never sees two entities it cannot tell apart.
+- **Not verified.** That Home Assistant connects again at once, and keeps the entities it already has, when the server closes the connection. Closing the connection is the only way the protocol lets this server say the list changed; it has not been tried with a real Home Assistant (CP9).
+
 ## Server behaviour (built in CP2)
 
 `EsphomeServer` is a plain JVM class. The service runs it under a second `ServerSupervisor` (the one that runs the web server), so a busy port is retried with the same backoff.
 
 - A client must open with a hello. It is answered with the API version, the release string and the device name. Until then nothing else is answered.
 - After the hello: device info, an empty capabilities answer, ping, the entity list, a state subscription, commands, service calls, and disconnect. An id the server does not know is ignored, as ESPHome does.
-- A client is closed without a reason when it sends anything but a hello first, a second hello, a frame that is not valid or over 64 KiB, a known message with a bad payload, or nothing for too long. At most 4 clients are served; a fifth is closed at once.
+- A client is closed without a reason when it sends anything but a hello first, a second hello, a frame that is not valid or over 64 KiB, a known message with a bad payload, nothing for too long, or when its entity list is out of date (CP5). At most 4 clients are served; a fifth is closed at once.
 - Time limits: 30 s for each read until the hello has arrived, then 120 s of silence. Home Assistant's client pings every 20 s. The limits are per read, so a client that sends one byte at a time can hold a slot, which is accepted on a local network.
 - The log holds events (a client was closed, and the kind of reason), never what a client sent.
 - The device name is `stream-viewer-` and four hex digits. The MAC address is random, locally administered and not multicast. Both are made once and kept. The model is "Android app", the manufacturer "Stream Viewer", and `esphome_version` is the release followed.
@@ -229,7 +246,7 @@ ServiceArgType: 0 bool, 1 int, 2 float, 3 string, 4 to 7 the arrays. SupportsRes
 - The attributes `name` and `args` of a listed service, and `name` of each argument (CP4): not read in either place. They are the field names of the message, which the client model uses as attribute names; the script fails with the missing attribute named if that is wrong.
 - `execute_service`: its signature was not read, so the script does not call a service. The service calls are tested over raw sockets (`EsphomeServerServicesTest`).
 
-In its "home" mode the script lists the 13 entities and the 2 services, subscribes, waits for the 10 states, checks the values the client decodes (a float, selects, text sensors, binary sensors), sends a switch command and a button command, and waits for the new switch state. The interop test then checks the backend saw both commands. It proves that the client and this server agree; it does not check them against Home Assistant.
+In its "home" mode the script lists the 13 entities and the 2 services, subscribes, waits for the 10 states, checks the values the client decodes (a float, selects, text sensors, binary sensors), sends a switch command and a button command, and waits for the new switch state. In its "cameras" mode (CP5) the backend also has two saved cameras: the script expects the Show camera select and the two Tour switches, 13 states, checks their values, and switches the second camera on. The interop test then checks the backend saw the commands. It proves that the client and this server agree; it does not check them against Home Assistant. The script does not check that a client is closed when the list changes: that is tested over raw sockets (`EsphomeServerCamerasTest`).
 
 ## Facts that shape the code
 
@@ -252,9 +269,10 @@ Each checkpoint records what it read in this note.
 
 ## Not tested yet
 
-- `HomeControls` runs on Android types (`SharedPreferences`), and the unit tests have none. It is first exercised by the emulator tests in the pull request into `main`, and by Home Assistant in CP9. That includes `playStream`, which has no unit test and is the first service that reaches the screen.
-- The state check every second has not been measured on a real device.
+- `HomeControls` runs on Android types (`SharedPreferences`), and the unit tests have none. It is first exercised by the emulator tests in the pull request into `main`, and by Home Assistant in CP9. That includes `playStream`, `showCamera`, `setCameraEnabled` and the camera list, which has no unit test.
+- The state check every second has not been measured on a real device. The entity list check runs at the same pace and reads the saved cameras each time.
 - No real client has called a service. The service calls are tested with this repository's own codec over raw sockets, so a wrong field number in both would pass. The field numbers were read from the file at the tag; Home Assistant in CP9 is the first real call.
+- What Home Assistant does when the server closes the connection because the entity list changed (CP5).
 
 ## Threat model
 
@@ -262,7 +280,7 @@ Each checkpoint records what it read in this note.
 - A client that has not finished the handshake can do nothing, and times out.
 - Every frame and field has a size limit. A wrong key, a bad handshake or an oversized frame closes the connection without a detailed reason.
 - The key is never logged, never put in a message, and returned only by the routes meant to show it (CP8), which need the access code.
-- No camera source URL and no go2rtc credential crosses this API. The default stream select shows stream names only, and `play_stream` takes a saved camera's name and nothing else: it cannot add a stream or name a URL.
+- No camera source URL and no go2rtc credential crosses this API. The default stream select shows stream names only, and `play_stream` and the Show camera select take a saved camera's name and nothing else: they cannot add a stream or name a URL. The Tour switches can enable or disable a saved camera, as the HTTP API does, and cannot change anything else about it.
 - The mDNS record names the device and carries no secret.
 
 ## Checkpoints
