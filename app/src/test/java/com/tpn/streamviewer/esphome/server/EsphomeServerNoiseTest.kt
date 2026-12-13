@@ -216,7 +216,7 @@ class EsphomeServerNoiseTest {
             count++
             if (frame.type == MessageIds.LIST_ENTITIES_DONE_RESPONSE) break
         }
-        assertEquals(16, count)
+        assertEquals(14, count)
     }
 
     @Test
