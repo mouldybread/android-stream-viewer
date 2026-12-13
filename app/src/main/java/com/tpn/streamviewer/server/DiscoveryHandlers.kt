@@ -4,12 +4,16 @@ import android.util.Log
 import androidx.core.content.edit
 import com.tpn.streamviewer.CameraConfig
 import com.tpn.streamviewer.data.CameraRepository
+import com.tpn.streamviewer.security.CameraInput
 import com.tpn.streamviewer.security.Redact
+import com.tpn.streamviewer.security.SourceCheck
+import com.tpn.streamviewer.security.StreamSource
 import com.tpn.streamviewer.security.UrlCheck
 import com.tpn.streamviewer.security.UrlPolicy
 import fi.iki.elonen.NanoHTTPD.IHTTPSession
 import fi.iki.elonen.NanoHTTPD.Response
 import org.json.JSONObject
+import java.io.IOException
 import java.util.Locale
 import java.util.UUID
 
@@ -122,5 +126,79 @@ internal class DiscoveryHandlers(
             addLog("Discovered ${result.names.size} streams from go2rtc")
             Responses.json(Response.Status.OK, Go2rtcClient.namesOnlyJson(result.names))
         }
+    }
+
+    /**
+     * Creates a stream on the saved go2rtc server from a source URL and adds a camera for it.
+     * The source can carry camera credentials, so it is never saved, logged or returned: it goes
+     * to go2rtc and nowhere else.
+     */
+    fun handleAddStream(session: IHTTPSession): Response = guarded(log, tag, "Add stream") {
+        val json = JsonBody.parseObject(extractPostData(session))
+        val name = JsonBody.requireString(json, "name")
+        val streamName = JsonBody.requireString(json, "streamName")
+        val rawSource = JsonBody.requireString(json, "source")
+        val protocol = JsonBody.optString(json, "protocol", "mse")
+
+        val id = UUID.randomUUID().toString()
+        val problem = CameraInput.validate(id, name, streamName)
+        if (problem != null) throw BadRequest(problem)
+        if (!StreamSource.isValidNewStreamName(streamName)) {
+            throw BadRequest("Stream name may only use letters, digits, '_', '-' and '.' (up to 64)")
+        }
+        if (!CameraInput.isValidProtocol(protocol)) throw BadRequest("Invalid protocol")
+        val source = when (val check = StreamSource.check(rawSource)) {
+            is SourceCheck.Ok -> check.source
+            is SourceCheck.Rejected -> throw BadRequest(check.reason)
+        }
+
+        val saved = state.go2rtcServerUrl
+        if (saved.isEmpty()) throw BadRequest("No go2rtc server configured")
+        val serverUrl = when (val check = urlPolicy.check(saved)) {
+            is UrlCheck.Ok -> check.url
+            is UrlCheck.Rejected -> throw BadRequest(check.reason)
+        }
+
+        try {
+            val existing = Go2rtcClient.fetchStreamNames(serverUrl)
+            if (existing.code != 200) {
+                addLog("Add stream failed: go2rtc answered HTTP ${existing.code}")
+                return@guarded Responses.error(
+                    Response.Status.INTERNAL_ERROR,
+                    "Failed to connect to go2rtc server (HTTP ${existing.code})"
+                )
+            }
+            if (streamName in existing.names) throw BadRequest("go2rtc already has a stream with this name")
+            val code = Go2rtcClient.putStream(serverUrl, streamName, source)
+            if (code != 200) {
+                addLog("Add stream failed: go2rtc answered HTTP $code")
+                return@guarded Responses.error(
+                    Response.Status.INTERNAL_ERROR,
+                    "go2rtc did not accept the stream (HTTP $code)"
+                )
+            }
+        } catch (e: IOException) {
+            addLog("Add stream failed: ${e.javaClass.simpleName}")
+            return@guarded Responses.error(Response.Status.INTERNAL_ERROR, "Could not reach the go2rtc server")
+        }
+
+        val added = cameras.update { list ->
+            val isNew = list.none { it.streamName == streamName }
+            if (isNew) {
+                list.add(
+                    CameraConfig(
+                        id = id,
+                        name = name,
+                        streamName = streamName,
+                        enabled = true,
+                        protocol = protocol.lowercase(Locale.ROOT),
+                        order = list.size
+                    )
+                )
+            }
+            isNew
+        }
+        addLog("Added stream $streamName to go2rtc" + if (added) " and to the camera list" else "")
+        Responses.success("Stream added", "id" to id, "streamName" to streamName, "cameraAdded" to added)
     }
 }

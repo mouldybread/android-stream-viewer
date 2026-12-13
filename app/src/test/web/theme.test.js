@@ -142,10 +142,15 @@ test('Auto uses the dark values, and an explicit Light choice is not overridden'
     assert.match(mediaBlock.body, /:root:not\(\[data-theme="light"\]\)/);
 });
 
+// --icon is a shape, not a colour: every .icon-NAME rule sets its own, so it is not in the colour
+// sets. Every colour variable is still checked.
+const SHAPE_VARIABLES = new Set(['icon']);
+
 test('every variable a rule uses is defined', () => {
     const used = new Set([...css.matchAll(/var\(--([a-z0-9-]+)\)/g)].map((m) => m[1]));
     assert.ok(used.size >= 15);
     for (const name of used) {
+        if (SHAPE_VARIABLES.has(name)) continue;
         assert.ok(name in light, '--' + name + ' is not defined in the light set');
     }
 });

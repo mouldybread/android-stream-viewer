@@ -14,10 +14,12 @@
     var urlArmed = false;
     var urlTimer = null;
     var allowDuplicate = false;
+    var savingCamera = false;
     var modalOpener = null;
     var loggedOut = false;
     var dragState = null;
     var playingStream = null;
+    var lastTour = null;
 
     var logsVisible = false;
     var logsPaused = false;
@@ -33,6 +35,11 @@
 
     function setHidden(node, hidden) {
         node.classList.toggle('hidden', hidden);
+    }
+
+    // A button's icon and label. The icon is a solid shape in the button's own text colour.
+    function setButton(button, icon, label) {
+        SV.setButton(document, button, icon, label);
     }
 
     function goLogin() {
@@ -127,7 +134,7 @@
         var buttons = byId('camera-list').querySelectorAll('[data-action="delete"]');
         for (var i = 0; i < buttons.length; i++) {
             if (buttons[i].getAttribute('data-id') === armedDeleteId) {
-                buttons[i].textContent = 'Delete?';
+                setButton(buttons[i], 'warning', 'Delete?');
                 buttons[i].classList.add('armed');
             }
         }
@@ -250,14 +257,34 @@
         setHidden(byId('metrics'), shown === null);
     }
 
-    // The tour shows in the status bar only while it runs; with no tour the item is empty and hidden.
+    // The tour has no status bar item of its own. Starting a tour leaves the message
+    // "Tour: 8 cameras, 60 s each" in the status bar; while the tour runs, this adds
+    // ", playing HALL2" to it and follows the tour from camera to camera.
+    var TOUR_MESSAGE_START = '\u25B6\uFE0F Tour: ';
+    var TOUR_PLAYING = ', playing ';
+
+    function showTourPlaying(tour) {
+        var node = byId('status-message');
+        var text = node.textContent;
+        if (!tour || !tour.active || text.indexOf(TOUR_MESSAGE_START) !== 0) return;
+        var at = text.indexOf(TOUR_PLAYING);
+        var base = at < 0 ? text : text.substring(0, at);
+        node.textContent = tour.currentStream ? base + TOUR_PLAYING + tour.currentStream : base;
+    }
+
+    // One button starts and stops the tour: green "Start Tour" while no tour runs, red "Stop Tour" while one does.
+    function updateTourButton(tour) {
+        var button = byId('tour-toggle-btn');
+        var running = !!(tour && tour.active);
+        setButton(button, running ? 'stop' : 'play', running ? 'Stop Tour' : 'Start Tour');
+        button.classList.toggle('danger', running);
+        button.classList.toggle('success', !running);
+    }
+
     function renderTour(tour) {
-        var node = byId('tour-state');
-        var active = !!(tour && tour.active);
-        node.textContent = active
-            ? '\u25B6\uFE0F Tour running over ' + tour.cameraCount + ' cameras' + (tour.currentStream ? ', now ' + tour.currentStream : '')
-            : '';
-        setHidden(node, !active);
+        lastTour = tour;
+        updateTourButton(tour);
+        showTourPlaying(tour);
     }
 
     // ---- Camera list ----
@@ -375,7 +402,7 @@
     function disarmClearAll() {
         clearArmed = false;
         var button = byId('clear-all-btn');
-        button.textContent = '\uD83D\uDDD1\uFE0F Clear All';
+        setButton(button, 'trash', 'Clear All');
         button.classList.remove('armed');
     }
 
@@ -383,7 +410,7 @@
         if (!clearArmed) {
             clearArmed = true;
             var button = byId('clear-all-btn');
-            button.textContent = '\u26A0\uFE0F Press Again';
+            setButton(button, 'warning', 'Press Again');
             button.classList.add('armed');
             clearTimer = setTimeout(disarmClearAll, 3000);
             report('\u26A0\uFE0F Press the button again to remove every camera', 'warn');
@@ -398,7 +425,7 @@
         urlArmed = false;
         clearTimeout(urlTimer);
         var button = byId('removeGo2rtcUrlBtn');
-        button.textContent = '\uD83D\uDDD1\uFE0F';
+        setButton(button, 'trash', '');
         button.classList.remove('armed');
     }
 
@@ -407,7 +434,7 @@
         if (!urlArmed) {
             urlArmed = true;
             var button = byId('removeGo2rtcUrlBtn');
-            button.textContent = '\u26A0\uFE0F';
+            setButton(button, 'warning', '');
             button.classList.add('armed');
             clearTimeout(urlTimer);
             urlTimer = setTimeout(disarmRemoveUrl, 3000);
@@ -450,7 +477,7 @@
 
     function resetAddButton() {
         allowDuplicate = false;
-        byId('save-camera-btn').textContent = '\uD83D\uDCBE Save';
+        setButton(byId('save-camera-btn'), 'save', 'Save');
     }
 
     function showAddCamera() {
@@ -459,33 +486,68 @@
         byId('new-camera-name').focus();
     }
 
+    // Closing the dialog clears every field. The source URL can carry the camera's password, so
+    // it is never kept after the dialog closes.
     function hideAddCamera() {
         byId('add-camera-modal').classList.remove('open');
         byId('new-camera-name').value = '';
         byId('new-camera-stream').value = '';
+        byId('new-camera-source').value = '';
         byId('new-camera-protocol').value = 'mse';
         resetAddButton();
         if (modalOpener && modalOpener.focus) modalOpener.focus();
     }
 
+    // With a source URL the device creates the stream on go2rtc first; without one this adds a
+    // camera for a stream go2rtc already has. A second press while a request runs is ignored.
     async function saveNewCamera() {
-        var result = await actions.addCamera({
-            name: byId('new-camera-name').value.trim(),
-            streamName: byId('new-camera-stream').value.trim(),
-            protocol: byId('new-camera-protocol').value
-        }, { allowDuplicate: allowDuplicate });
-        if (result.ok) {
-            hideAddCamera();
-        } else if (result.duplicate) {
-            allowDuplicate = true;
-            byId('save-camera-btn').textContent = '\u2795 Add anyway';
+        if (savingCamera) return;
+        savingCamera = true;
+        try {
+            var fields = {
+                name: byId('new-camera-name').value.trim(),
+                streamName: byId('new-camera-stream').value.trim(),
+                protocol: byId('new-camera-protocol').value
+            };
+            var source = byId('new-camera-source').value.trim();
+            var result;
+            if (source) {
+                fields.source = source;
+                result = await actions.addStream(fields);
+            } else {
+                result = await actions.addCamera(fields, { allowDuplicate: allowDuplicate });
+            }
+            if (result.ok) {
+                hideAddCamera();
+            } else if (result.duplicate) {
+                allowDuplicate = true;
+                setButton(byId('save-camera-btn'), 'plus', 'Add anyway');
+            }
+        } finally {
+            savingCamera = false;
         }
     }
 
     // ---- Tour and settings ----
 
-    function startTour() {
-        actions.startTour(parseInt(byId('tour-duration').value, 10));
+    // After a successful start the status message is the tour message; add the camera that is
+    // playing from the last tour state, then ask for a fresh state so the name is never missing.
+    async function startTour() {
+        var result = await actions.startTour(parseInt(byId('tour-duration').value, 10));
+        if (result && result.ok) {
+            showTourPlaying(lastTour);
+            sync.refreshNow();
+        }
+    }
+
+    // The button follows the tour state the device reports, so it is never changed on a guess.
+    async function toggleTour() {
+        if (lastTour && lastTour.active) {
+            var stopped = await actions.stopTour();
+            if (stopped && stopped.ok) sync.refreshNow();
+            return;
+        }
+        await startTour();
     }
 
     // Burn-in protection shows in the status bar: a green dot when it is on, a red dot when it is off.
@@ -599,7 +661,7 @@
     function toggleLogs() {
         logsVisible = !logsVisible;
         var button = document.querySelector('[data-action="toggle-logs"]');
-        button.textContent = logsVisible ? '\uD83D\uDC41\uFE0F Hide Logs' : '\uD83D\uDC41\uFE0F View Logs';
+        setButton(button, logsVisible ? 'eye-off' : 'eye', logsVisible ? 'Hide Logs' : 'View Logs');
         button.setAttribute('aria-expanded', String(logsVisible));
         button.setAttribute('aria-controls', 'logs');
         var box = byId('logs');
@@ -617,7 +679,7 @@
         logsPaused = !logsPaused;
         var button = byId('pause-logs-btn');
         var box = byId('logs');
-        button.textContent = logsPaused ? '\u25B6\uFE0F Resume Updates' : '\u23F8\uFE0F Pause Updates';
+        setButton(button, logsPaused ? 'play' : 'pause', logsPaused ? 'Resume Updates' : 'Pause Updates');
         box.classList.toggle('paused', logsPaused);
         if (logsPaused) {
             logLoop.stop();
@@ -686,8 +748,7 @@
             case 'show-add': showAddCamera(); break;
             case 'hide-add': hideAddCamera(); break;
             case 'save-camera': saveNewCamera(); break;
-            case 'start-tour': startTour(); break;
-            case 'stop-tour': actions.stopTour(); break;
+            case 'toggle-tour': toggleTour(); break;
             case 'toggle-logs': toggleLogs(); break;
             case 'pause-logs': toggleLogPause(); break;
             case 'copy-logs': copyLogs(); break;
@@ -716,6 +777,9 @@
     byId('low-power-toggle').addEventListener('change', function () { saveSettings({ lowPower: this.checked }); });
     byId('new-camera-name').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveNewCamera(); });
     byId('new-camera-stream').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') saveNewCamera();
+    });
+    byId('new-camera-source').addEventListener('keydown', function (e) {
         if (e.key === 'Enter') saveNewCamera();
     });
     byId('new-camera-stream').addEventListener('input', resetAddButton);

@@ -7,6 +7,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 /**
  * Reads the stream names from a go2rtc server. Redirects are not followed, the response is
@@ -31,6 +32,25 @@ internal object Go2rtcClient {
             }
             val text = readLimited(connection.inputStream)
             return Result(code, parseNames(text))
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /**
+     * Asks go2rtc to create the stream [name] from [source] (PUT /api/streams) and returns the
+     * HTTP status. The source can carry camera credentials: it is sent to go2rtc only, and
+     * nothing here keeps, logs or returns it.
+     */
+    fun putStream(baseUrl: String, name: String, source: String): Int {
+        val query = "name=" + URLEncoder.encode(name, "UTF-8") + "&src=" + URLEncoder.encode(source, "UTF-8")
+        val connection = URL("$baseUrl/api/streams?$query").openConnection() as HttpURLConnection
+        connection.requestMethod = "PUT"
+        connection.connectTimeout = 5000
+        connection.readTimeout = 10000
+        connection.instanceFollowRedirects = false
+        try {
+            return connection.responseCode
         } finally {
             connection.disconnect()
         }

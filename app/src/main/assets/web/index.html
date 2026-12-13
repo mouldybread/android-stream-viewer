@@ -13,7 +13,6 @@
     <span id="connection-state" class="conn conn-connecting">Connecting&hellip;</span>
     <span id="last-refresh" class="refreshed"></span>
     <span id="burn-in-state" class="hidden"></span>
-    <span id="tour-state" class="conn hidden"></span>
     <span id="status-message" class="message">Ready</span>
 </div>
 <div class="container">
@@ -24,55 +23,34 @@
     <h1>📹 Stream Viewer Control</h1>
 
     <div class="section">
-        <div class="discover-head">
-            <h2>🔍 Discover Cameras</h2>
-            <label for="server-url">go2rtc Server URL</label>
-        </div>
-        <div class="inline-row">
-            <button type="button" data-action="discover">🔍 Discover</button>
-            <div class="form-group">
-                <input type="text" id="server-url" placeholder="http://192.168.1.100:1984" value="">
-            </div>
-            <button id="removeGo2rtcUrlBtn" type="button" class="danger small hidden" data-action="remove-url" aria-label="Remove the saved go2rtc server URL" title="Remove the saved go2rtc server URL">🗑️</button>
-        </div>
-        <div id="discover-status" class="discover-status"></div>
-    </div>
-
-    <div class="section">
         <div class="header-row">
             <div class="list-title">
                 <span class="list-icon" aria-hidden="true">📋</span>
                 <span class="info-badge" id="camera-count">0</span>
                 <h2>Camera List</h2>
             </div>
-            <button id="clear-all-btn" type="button" class="danger small" data-action="clear-all">🗑️ Clear All</button>
+            <button id="clear-all-btn" type="button" class="danger small" data-action="clear-all"><span class="icon icon-trash" aria-hidden="true"></span>Clear All</button>
         </div>
         <ul id="camera-list" class="camera-list"></ul>
         <div class="button-row">
-            <button type="button" data-action="show-add">➕ Add Camera</button>
-            <button type="button" class="success" data-action="start-tour">▶️ Start Tour</button>
-            <button type="button" class="danger" data-action="stop-tour">⏹️ Stop Tour</button>
+            <button type="button" data-action="show-add"><span class="icon icon-plus" aria-hidden="true"></span>Add Camera</button>
+            <button type="button" id="tour-toggle-btn" class="success" data-action="toggle-tour"><span class="icon icon-play" aria-hidden="true"></span>Start Tour</button>
         </div>
     </div>
 
-    <div class="section-pair">
-        <div class="section">
-            <h2>⏱️ Tour Settings</h2>
-            <div class="form-group">
-                <label for="tour-duration">Change Interval</label>
-                <input type="number" id="tour-duration" value="60" min="5" max="600" step="5" title="Seconds per camera">
-            </div>
+    <div class="section">
+        <div class="discover-head">
+            <h2>🔍 Discover Cameras</h2>
+            <label for="server-url">go2rtc Server URL</label>
         </div>
-
-        <div class="section">
-            <h2>🛡️ Burn-In Protection</h2>
+        <div class="inline-row">
+            <button type="button" data-action="discover"><span class="icon icon-search" aria-hidden="true"></span>Discover</button>
             <div class="form-group">
-                <label class="check-label" for="burn-in-toggle">
-                    <input type="checkbox" id="burn-in-toggle">
-                    <span>Enable screen blanking (1 min every 2 hours)</span>
-                </label>
+                <input type="text" id="server-url" placeholder="http://192.168.1.100:1984" value="">
             </div>
+            <button id="removeGo2rtcUrlBtn" type="button" class="danger small hidden" data-action="remove-url" aria-label="Remove the saved go2rtc server URL" title="Remove the saved go2rtc server URL"><span class="icon icon-trash" aria-hidden="true"></span></button>
         </div>
+        <div id="discover-status" class="discover-status"></div>
     </div>
 
     <div class="section">
@@ -89,23 +67,37 @@
                     <option value="media3">Media3 (RTSP, experimental)</option>
                 </select>
             </div>
-            <label class="tile check-label" for="low-power-toggle">
-                <input type="checkbox" id="low-power-toggle">
-                <span>Low-power mode</span>
-            </label>
+            <div class="tile">
+                <label class="tile-label" for="tour-duration">Tour interval (seconds)</label>
+                <input type="number" id="tour-duration" value="60" min="5" max="600" step="5" title="Seconds per camera">
+            </div>
+            <div class="tile">
+                <span class="tile-label">Low-power mode</span>
+                <label class="check-label" for="low-power-toggle">
+                    <input type="checkbox" id="low-power-toggle">
+                    <span>On</span>
+                </label>
+            </div>
+            <div class="tile">
+                <span class="tile-label">Burn-in protection</span>
+                <label class="check-label" for="burn-in-toggle">
+                    <input type="checkbox" id="burn-in-toggle">
+                    <span>Blank 1 min every 2 hours</span>
+                </label>
+            </div>
         </div>
-        <div class="hint">💡 A change applies to the next camera that starts. Media3 needs go2rtc's RTSP port (8554) to be reachable from the device.</div>
         <div class="hint" id="player-note"></div>
         <dl class="metrics hidden" id="metrics"></dl>
+        <div class="hint hint-top">💡 A change applies to the next camera that starts. Media3 needs go2rtc's RTSP port (8554) to be reachable from the device.</div>
     </div>
 
     <div class="section">
         <h2>📋 Device Logs</h2>
         <div class="button-row">
-            <button type="button" class="secondary" data-action="toggle-logs">👁️ View Logs</button>
-            <button type="button" id="pause-logs-btn" class="secondary" data-action="pause-logs">⏸️ Pause Updates</button>
-            <button type="button" class="secondary" data-action="copy-logs">📋 Copy Logs</button>
-            <button type="button" class="secondary" data-action="download-logs">💾 Download</button>
+            <button type="button" class="secondary" data-action="toggle-logs"><span class="icon icon-eye" aria-hidden="true"></span>View Logs</button>
+            <button type="button" id="pause-logs-btn" class="secondary" data-action="pause-logs"><span class="icon icon-pause" aria-hidden="true"></span>Pause Updates</button>
+            <button type="button" class="secondary" data-action="copy-logs"><span class="icon icon-copy" aria-hidden="true"></span>Copy Logs</button>
+            <button type="button" class="secondary" data-action="download-logs"><span class="icon icon-download" aria-hidden="true"></span>Download</button>
         </div>
         <div id="logs">
             <div id="logs-content">Loading logs...</div>
@@ -125,18 +117,20 @@
             <input type="text" id="new-camera-stream" placeholder="camera1" autocomplete="off">
         </div>
         <div class="form-group">
+            <label for="new-camera-source">Source URL (optional)</label>
+            <input type="text" id="new-camera-source" placeholder="rtsp://user:pass@192.168.1.20/stream1" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <div class="hint">Leave empty to use a stream go2rtc already has. With a source URL, go2rtc creates the stream under the stream name above. The URL is sent to go2rtc and is not kept on this device.</div>
+        </div>
+        <div class="form-group">
             <label for="new-camera-protocol">Protocol</label>
             <select id="new-camera-protocol">
                 <option value="mse">MSE (Recommended)</option>
                 <option value="webrtc">WebRTC</option>
             </select>
         </div>
-        <div class="modal-tip">
-            💡 <strong>MSE</strong> is recommended for Fire TV devices. Use WebRTC only if needed.
-        </div>
         <div class="button-row">
-            <button type="button" id="save-camera-btn" data-action="save-camera">💾 Save</button>
-            <button type="button" class="secondary" data-action="hide-add">✖️ Cancel</button>
+            <button type="button" id="save-camera-btn" data-action="save-camera"><span class="icon icon-save" aria-hidden="true"></span>Save</button>
+            <button type="button" class="secondary" data-action="hide-add"><span class="icon icon-close" aria-hidden="true"></span>Cancel</button>
         </div>
     </div>
 </div>
