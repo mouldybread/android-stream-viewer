@@ -11,10 +11,16 @@ name: PR
 #
 # Lint reports but does not block yet: main has findings and no baseline. The report is an
 # artifact.
+#
+# Pull requests into feature/esphome-integration (#42) run the same checks as pull requests into
+# main, except the emulator tests (about 40 minutes per API level): those run only for pull
+# requests into main and for pushes to main. The gate accepts the skipped emulator job when the
+# base is not main. Remove that branch from the list, and the base check from the emulator job and
+# the gate, when the integration branch has been merged.
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feature/esphome-integration]
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: [main]
@@ -54,6 +60,16 @@ jobs:
       # gradlew may be committed without the executable bit, so it runs through bash.
       - name: Version rules
         run: bash scripts/ci/test-version-rules.sh
+
+      # The ESPHome API tests (#42) run the real aioesphomeapi client against the server. The
+      # version is pinned here and in docs/design/esphome.md: change them together. A venv keeps
+      # it away from the runner's own Python.
+      - name: Set up the ESPHome test client
+        run: |
+          python3 -m venv "$RUNNER_TEMP/esphome-venv"
+          "$RUNNER_TEMP/esphome-venv/bin/pip" install --quiet "aioesphomeapi==46.34.0"
+          echo "ESPHOME_PYTHON=$RUNNER_TEMP/esphome-venv/bin/python" >> "$GITHUB_ENV"
+          echo "ESPHOME_INTEROP=1" >> "$GITHUB_ENV"
 
       - name: Unit tests
         run: bash ./gradlew --stacktrace :app:testDebugUnitTest
@@ -103,9 +119,15 @@ jobs:
   # go2rtc and checks the service, the web server and its guards on a real Android.
   # playback-test.sh runs against a fake go2rtc on the runner (mediamtx and ffmpeg) and checks the
   # Media3 player, the tour and an unplugged camera. See docs/design/emulator-tests.md.
+  #
+  # It runs for pull requests into main and for pushes to main. Pull requests into
+  # feature/esphome-integration skip it, and the gate accepts that. The ESPHome checkpoints that
+  # need a real Android (the mDNS record, CP7, and the server switched on, CP8) are tested by
+  # opening a pull request from the integration branch into main.
   emulator:
     name: Emulator tests (API ${{ matrix.api-level }})
     needs: build
+    if: ${{ github.event_name != 'pull_request' || github.base_ref == 'main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -228,15 +250,23 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           IS_DRAFT: ${{ github.event.pull_request.draft }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
           python3 - <<'PY'
           import json, os, sys
 
           needs = json.loads(os.environ["NEEDS"])
+          base_ref = os.environ.get("BASE_REF", "")
           lines = []
           failed, skipped, other = [], [], []
           for name, info in sorted(needs.items()):
               result = info.get("result")
+              # Only pull requests into main run the emulator tests. For any other base the skip
+              # is on purpose, and it is the only skip the gate accepts. If the build job failed,
+              # that failure is reported by the build job itself.
+              if name == "emulator" and result == "skipped" and base_ref != "main":
+                  lines.append(f"| {name} | skipped on purpose (base is {base_ref}) |")
+                  continue
               lines.append(f"| {name} | {result} |")
               if result == "success":
                   continue
