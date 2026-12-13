@@ -14,10 +14,12 @@ import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.tpn.streamviewer.AndroidWebServer
+import com.tpn.streamviewer.BuildConfig
 import com.tpn.streamviewer.MainActivity
 import com.tpn.streamviewer.R
 import com.tpn.streamviewer.data.CameraStore
 import com.tpn.streamviewer.esphome.EsphomeIdentityStore
+import com.tpn.streamviewer.esphome.EsphomeKeyStore
 import com.tpn.streamviewer.esphome.EsphomeSettings
 import com.tpn.streamviewer.esphome.LiveHomeBackend
 import com.tpn.streamviewer.esphome.server.EsphomeServer
@@ -38,6 +40,10 @@ import fi.iki.elonen.NanoHTTPD
  * [EsphomeSettings.enabled], which is off by default, so by default it starts nothing. The
  * ESPHome server reads and controls the app through the web server's controls, found through
  * [ServerHolder.server] each time, so either server can restart without the other.
+ *
+ * The ESPHome server uses the Noise key of [EsphomeKeyStore], made the first time the server
+ * starts. Plaintext clients are served only in debug builds; a release build accepts encrypted
+ * clients only.
  */
 class StreamViewerService : Service() {
     private val tag = "StreamViewerService"
@@ -145,13 +151,18 @@ class StreamViewerService : Service() {
         }
     }
 
-    private fun startEsphomeServer(secrets: PrefsSecretStore): ManagedServer =
-        EsphomeServer.start(
+    private fun startEsphomeServer(secrets: PrefsSecretStore): ManagedServer {
+        val keys = EsphomeKeyStore(secrets)
+        // Make the key now, so it exists before the first client and before the page shows it.
+        keys.key().fill(0)
+        return EsphomeServer.start(
             EsphomeIdentityStore(secrets).identity(),
             EsphomeSettings.PORT,
-            EsphomeServer.Limits(),
-            LiveHomeBackend { ServerHolder.server?.homeBackend() }
+            EsphomeServer.Limits(allowPlaintext = BuildConfig.DEBUG),
+            LiveHomeBackend { ServerHolder.server?.homeBackend() },
+            noiseKey = { keys.key() }
         ) { Log.i("EsphomeServer", it) }
+    }
 
     private fun promoteToForeground() {
         val notification = buildNotification()
