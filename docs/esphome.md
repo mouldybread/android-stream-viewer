@@ -33,7 +33,7 @@ These are always there:
 
 | Entity | Kind | What it does |
 |---|---|---|
-| Stop | button | Stops the tour and playback, and returns to the idle screen |
+| Stop playback | button | Stops the tour and playback, and returns to the idle screen |
 | Tour | switch | On starts the tour with the Tour interval below (nothing happens if it is already running). Off stops the tour and the current camera keeps playing |
 | Burn-in protection | switch (config) | Same as the page setting |
 | Low-power mode | switch (config) | Same as the page setting |

@@ -39,7 +39,7 @@ class HomeEntitiesTest {
         )
         assertEquals(
             listOf(
-                "Stop", "Tour", "Burn-in protection", "Low-power mode", "Player",
+                "Stop playback", "Tour", "Burn-in protection", "Low-power mode", "Player",
                 "Tour interval", "Playing now", "Playing", "Screen open", "Protocol", "Default stream"
             ),
             entities.map { it.name }

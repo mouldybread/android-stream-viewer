@@ -255,7 +255,7 @@ object HomeEntities {
         val diagnostic = EntityCategory.DIAGNOSTIC
         val streamOptions = listOf(NO_DEFAULT_STREAM) + backend.streamNames().filter { it != NO_DEFAULT_STREAM }
         return listOf(
-            ButtonEntity("stop", "Stop") { backend.stop() },
+            ButtonEntity("stop", "Stop playback") { backend.stop() },
             SwitchEntity("tour", "Tour", read = { it.tourActive }) { setTour(backend, it) },
             SwitchEntity("burn_in", "Burn-in protection", config, { it.burnIn }) { backend.setBurnIn(it) },
             SwitchEntity("low_power", "Low-power mode", config, { it.lowPower }) { backend.setLowPower(it) },

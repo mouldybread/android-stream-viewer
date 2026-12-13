@@ -58,7 +58,7 @@ EXPECTED_API_VERSION = (1, 19)
 EXPECTED_ESPHOME_VERSION = "2026.11.3"
 
 EXPECTED_ENTITY_NAMES = [
-    "Stop",
+    "Stop playback",
     "Tour",
     "Burn-in protection",
     "Low-power mode",
@@ -154,7 +154,7 @@ async def check_home(client: APIClient, entities, cameras: bool) -> None:
     await wait_until(
         lambda: states[low_power.key].state is True, "the Low-power mode switch to turn on"
     )
-    client.button_command(by_name["Stop"].key)
+    client.button_command(by_name["Stop playback"].key)
     await asyncio.sleep(0.3)
 
 

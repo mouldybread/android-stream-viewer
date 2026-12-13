@@ -40,7 +40,7 @@ Keys come from a fixed object id for each entity, so they do not change between 
 
 | Object id | Name | Kind | Category | HTTP API it matches |
 |---|---|---|---|---|
-| `stop` | Stop | button | none | `POST /api/stop` |
+| `stop` | Stop playback | button | none | `POST /api/stop` |
 | `tour` | Tour | switch | none | `POST /api/tour/start` and `POST /api/tour/stop` |
 | `burn_in` | Burn-in protection | switch | config | `/api/burn-in/*` |
 | `low_power` | Low-power mode | switch | config | `/api/settings` `lowPower` |
