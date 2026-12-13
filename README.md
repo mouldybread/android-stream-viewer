@@ -3,7 +3,7 @@
 
 <img src="logo.png" alt="Project Logo" align="right" width="256">
 
-Turn your Android device into a network camera viewer with go2rtc integration. Control it from Home Assistant as a native ESPHome device, or through the web interface and the HTTP API. The APK in Releases is built by GitHub from the source code in this repository, signed and attested (see "Verifying the download").
+Use your android device to watch video streams from go2rtc. Control it from Home Assistant as a native ESPHome device, or through the web interface and the HTTP API. The APK in Releases is built by GitHub from the source code in this repository, signed and attested (see "Verifying the download").
 
 > [!CAUTION]
 > Every request to the web server needs a 6-digit access code, shown on the TV the first time the app starts (hold the select button on the remote to show it again). The server uses **plain HTTP**: the code and the sign-in cookie are not encrypted, so anyone who can watch your network can read them.
