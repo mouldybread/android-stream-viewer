@@ -13,7 +13,7 @@ The examples use `curl.exe`, which is what Windows ships. In PowerShell, put JSO
 ## Requests and responses
 
 - Bodies are JSON, at most 64 KiB, and need a `Content-Length` header. Chunked bodies get 411.
-- Every JSON error is `{"success": false, "message": "..."}`. Success bodies are `{"success": true, "message": "..."}` plus the fields listed per route. The read routes (`/api/cameras`, `/api/status`, `/api/tour/status`, `/api/default`, `/api/settings`, `/api/burn-in/status`, `/api/discover`) return their data directly.
+- Every JSON error is `{"success": false, "message": "..."}`. Success bodies are `{"success": true, "message": "..."}` plus the fields listed per route. The read routes (`/api/cameras`, `/api/status`, `/api/tour/status`, `/api/default`, `/api/settings`, `/api/burn-in/status`, `/api/discover`, `/api/esphome/status`, `/api/esphome/key`) return their data directly.
 - Fields must have the right type. A missing field or a wrong type is a 400 that names the field.
 
 | Status | Meaning |
@@ -272,6 +272,46 @@ Required fields: enabled
 curl.exe -X POST -H "X-Access-Code: <CODE>" -H "Content-Type: application/json" -d '{\"enabled\": true}' http://<DEVICE_IP>:9090/api/burn-in/toggle
 ```
 
+### GET /api/esphome/status
+
+Returns the state of the ESPHome API that Home Assistant connects to, which is a separate server on port 6053 (see `docs/design/esphome.md`). `enabled` is the saved switch, `running` is whether the server is listening (it can lag a moment behind `enabled`, and stays false while port 6053 is busy), `name` is the device name Home Assistant sees, `port` is 6053 and `clients` is the number of clients connected now. The answer never holds the encryption key.
+
+Required fields: none
+
+```powershell
+curl.exe -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/esphome/status
+```
+
+### POST /api/esphome/settings
+
+Turns the ESPHome API on or off. `enabled` must be true or false. It is off until you turn it on. The setting is saved and the server starts or stops at once. Turning it off disconnects every client. Returns `enabled`.
+
+Required fields: enabled
+
+```powershell
+curl.exe -X POST -H "X-Access-Code: <CODE>" -H "Content-Type: application/json" -d '{\"enabled\": true}' http://<DEVICE_IP>:9090/api/esphome/settings
+```
+
+### GET /api/esphome/key
+
+Returns `key`, the encryption key of the ESPHome API: 32 random bytes as base64 (44 characters), which is the form Home Assistant asks for when you add the device. The key is made the first time it is needed and stays the same until it is replaced. A release build accepts encrypted connections only. The key is in the answer of this route and of `POST /api/esphome/regenerate-key` and nowhere else, and it is never logged. It travels over plain HTTP like the access code, so only read it on a network you trust.
+
+Required fields: none
+
+```powershell
+curl.exe -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/esphome/key
+```
+
+### POST /api/esphome/regenerate-key
+
+Makes a new encryption key, saves it, then disconnects every ESPHome client, so a client that connects again must use the new key. Home Assistant stays disconnected until you give it the new key. Returns `key` and `disconnected` (the number of clients that were closed). There is no undo: the old key is gone.
+
+Required fields: none
+
+```powershell
+curl.exe -X POST -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/esphome/regenerate-key
+```
+
 ## Launching a camera with an intent
 
 `com.tpn.streamviewer/.MainActivity` accepts the string extra `camera_name`. A launcher that sends the value as a number or a boolean (a camera named `1` or `true`) works too. The value is matched against the camera name or stream name, ignoring case, and can only select a camera that is already saved. Other extras are ignored.
@@ -289,3 +329,4 @@ adb shell am start -n com.tpn.streamviewer/.MainActivity --es camera_name "FRONT
 - `GET /api/camera-names` replaces commas inside names with spaces.
 - The server runs in a foreground service with a notification, starts after a reboot, and stays on port 9090. A play or tour command sent while the screen is closed answers 202. `GET /api/status` has `displayAttached`.
 - `GET` and `POST /api/settings` are new (`player`, `lowPower`), and `GET /api/status` has `player`, `lowPower` and `playback`. All are additions; nothing was removed. The Media3 player is opt-in; the WebView stays the default.
+- The `/api/esphome/` routes are new: `GET /api/esphome/status`, `POST /api/esphome/settings`, `GET /api/esphome/key` and `POST /api/esphome/regenerate-key`. They are additions; nothing was removed.
