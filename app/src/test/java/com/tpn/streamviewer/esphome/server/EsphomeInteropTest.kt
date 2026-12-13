@@ -14,18 +14,30 @@ import org.junit.Test
 
 /**
  * Runs the real aioesphomeapi client (scripts/ci/esphome_client.py) against the server. It needs
- * Python with aioesphomeapi installed, so it runs only when ESPHOME_INTEROP=1; CI sets that after
- * installing the pinned client. ESPHOME_PYTHON names the interpreter (default python3).
+ * Python with aioesphomeapi installed, so it runs only when ESPHOME_INTEROP=1; the build job of
+ * the PR workflow sets that after installing the pinned client. ESPHOME_PYTHON names the
+ * interpreter (default python3).
+ *
+ * A skipped test counts as passed, so in the PR workflow a missing ESPHOME_INTEROP=1 is a failure,
+ * not a skip: a green run there means the real client ran. The runner sets GITHUB_WORKFLOW to the
+ * name of the workflow (`PR` in pr.yml). Other workflows (the release build) and local runs skip.
  */
 class EsphomeInteropTest {
     private val identity = DeviceIdentity(name = "sv-interop", macAddress = "02:00:00:00:00:01")
     private val key = ByteArray(32) { (it * 3 + 1).toByte() }
     private val keyText: String get() = Base64.getEncoder().encodeToString(key)
 
-    private fun assumeInterop() = assumeTrue(
-        "Set ESPHOME_INTEROP=1 with aioesphomeapi installed to run this",
-        System.getenv("ESPHOME_INTEROP") == "1"
-    )
+    private fun assumeInterop() {
+        val enabled = System.getenv("ESPHOME_INTEROP") == "1"
+        if (!enabled && System.getenv("GITHUB_WORKFLOW") == "PR") {
+            fail(
+                "The PR workflow must set ESPHOME_INTEROP=1 (the step that installs aioesphomeapi " +
+                    "in .github/workflows/pr.yml), or these tests would be skipped and a green run " +
+                    "would not show that the real client ran"
+            )
+        }
+        assumeTrue("Set ESPHOME_INTEROP=1 with aioesphomeapi installed to run this", enabled)
+    }
 
     @Test
     fun `the aioesphomeapi client connects, reads the device and disconnects`() {
