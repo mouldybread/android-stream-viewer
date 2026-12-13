@@ -34,25 +34,25 @@ The app speaks the ESPHome native API and advertises itself over mDNS, so Home A
 
 Keys come from a fixed object id for each entity, so they do not change between runs.
 
-| Object id | Name | Kind | HTTP API it matches |
-|---|---|---|---|
-| `stop` | Stop | button | `POST /api/stop` |
-| `stop_tour` | Stop tour | button | `POST /api/tour/stop` |
-| `start_tour` | Start tour | button (saved interval) | `POST /api/tour/start` |
-| `burn_in` | Burn-in protection | switch | `/api/burn-in/*` |
-| `low_power` | Low-power mode | switch | `/api/settings` `lowPower` |
-| `player` | Player | select | `/api/settings` `player` |
-| `tour_interval` | Tour interval | number, 5 to 3600 s | `/api/tour/start` `duration` |
-| `playing_now` | Playing now | text sensor | `/api/status` `streamName` |
-| `playing` | Playing | binary sensor | `/api/status` `playing` |
-| `tour_active` | Tour active | binary sensor | `/api/tour/status` `active` |
-| `screen_open` | Screen open | binary sensor | `/api/status` `displayAttached` |
-| `protocol` | Protocol | text sensor | `/api/status` `protocol` |
-| `default_stream` | Default stream | select | `/api/default` |
+| Object id | Name | Kind | Category | HTTP API it matches |
+|---|---|---|---|---|
+| `stop` | Stop | button | none | `POST /api/stop` |
+| `stop_tour` | Stop tour | button | none | `POST /api/tour/stop` |
+| `start_tour` | Start tour | button (saved interval) | none | `POST /api/tour/start` |
+| `burn_in` | Burn-in protection | switch | config | `/api/burn-in/*` |
+| `low_power` | Low-power mode | switch | config | `/api/settings` `lowPower` |
+| `player` | Player | select | config | `/api/settings` `player` |
+| `tour_interval` | Tour interval | number, 5 to 3600 s | config | `/api/tour/start` `duration` |
+| `playing_now` | Playing now | text sensor | none | `/api/status` `streamName` |
+| `playing` | Playing | binary sensor | none | `/api/status` `playing` |
+| `tour_active` | Tour active | binary sensor | none | `/api/tour/status` `active` |
+| `screen_open` | Screen open | binary sensor | diagnostic | `/api/status` `displayAttached` |
+| `protocol` | Protocol | text sensor | diagnostic | `/api/status` `protocol` |
+| `default_stream` | Default stream | select | config | `/api/default` |
 
 CP5 adds one switch per camera and a "Show camera" select.
 
-Commands go through the same code the HTTP routes use. A command that needs the screen follows the 202 rule of the HTTP API: it is kept and runs when the screen opens.
+Commands act on the same state and callbacks as the HTTP routes. A command that needs the screen follows the 202 rule of the HTTP API: it is kept and runs when the screen opens.
 
 ## Pinned protocol version
 
@@ -64,20 +64,22 @@ Read on 13 December 2026:
 | Server API version in `HelloResponse` | **1.19** | See below |
 | CI client | `aioesphomeapi` 46.34.0 (latest release, 7 December 2026) | GitHub releases |
 
-**Why 1.19.** On `dev` the hello says 1.20. The bump from 19 to 20 is one commit, `3de1503` ("Let clients fetch the crash recorded on the previous boot", 5 November 2026 02:04 UTC), whose diff changes `resp.api_version_minor = 19` to `20` in `api_connection.cpp`. The 2026.11 beta (`2026.11.0b1`) was cut on 4 November 2026 09:32 UTC, before that commit. The two `api_connection.cpp` commits between the cut and the bump (`6d3239b` store_yaml and `92723c9` voice_assistant) do not touch the version. So 2026.11.x reports 1.19. This is inferred from the commit history: the file at the tag could not be read as far as the hello handler, and it would be wrong only if `3de1503` was copied to the release branch. CP9 checks it against a real Home Assistant. Version 1.20 adds the crash report messages (ids 163 and 164), which this server does not have, so reporting it would claim something false.
+**Why 1.19.** On `dev` the hello says 1.20. The bump from 19 to 20 is one commit, `3de1503` ("Let clients fetch the crash recorded on the previous boot", 5 November 2026 02:04 UTC), whose diff changes `resp.api_version_minor = 19` to `20` in `api_connection.cpp`. The 2026.11 beta (`2026.11.0b1`) was cut on 4 November 2026 09:32 UTC, before that commit. The two `api_connection.cpp` commits between the cut and the bump (`6d3239b` store_yaml and `92723c9` voice_assistant) do not touch the version. So 2026.11.x reports 1.19.
 
-Home Assistant only disconnects on a different major version; a different minor version only logs a warning.
+Two more facts agree. The `api.proto` at the 2026.11.3 tag has no `crash_report` field (that commit added it) and no `store_yaml` field (`6d3239b` added it) in `DeviceCapabilitiesResponse`, which stops at field 6 (`sendspin`). So the tag predates both commits. What is still inferred is the number in the hello handler itself, which could not be read at the tag; it would be wrong only if `3de1503` was copied to the release branch, which the missing `crash_report` field rules out. CP9 checks it against a real Home Assistant.
 
-**Where the field numbers come from.** `api.proto` was read on `dev` (commit `103fa21b544a3d66eb04579c7f87e8328237e74a`), which is newer than the 2026.11.3 tag. Changes between the 2026.11 beta cut and `dev` that matter here:
+Version 1.20 adds the crash report messages (ids 163 and 164), which this server does not have, so reporting it would claim something false. Home Assistant only disconnects on a different major version; a different minor version only logs a warning.
+
+**Where the field numbers come from.** The base messages were read on `dev` (commit `103fa21b544a3d66eb04579c7f87e8328237e74a`), which is newer than the 2026.11.3 tag. The entity messages (CP3) were read from the file at the tag itself, downloaded and printed by message name on 13 December 2026. Changes between the 2026.11 beta cut and `dev` that matter here:
 
 - `HelloResponse.keepalive_interval` (field 5) was added on 25 November. This server does not send it, and the keepalive rule below is the one at the tag.
 - The crash report messages and `DeviceCapabilitiesResponse.crash_report` arrived on 5 November (the 1.20 bump).
-- Entity lists stop sending the unused `object_id` field (29 November).
+- Entity lists stop sending the unused `object_id` field (29 November). At the tag it is still sent, with a limit of 120 bytes, so this server sends it.
 - Entity keys are hashed "from the raw name again" (29 November, `#23400`). Clients treat a key as an opaque number, and this server makes its own keys.
 - One `execute_service` entry point for user-defined actions (30 November).
 - The platform of each wizard entity (12 November).
 
-The fields this server uses (the base messages below) are older than the cut. CP3 and CP4 must read the entity and service messages at the 2026.11.3 tag, not on `dev`, and record any difference here.
+The fields this server uses are older than the cut. CP4 must read the service messages at the 2026.11.3 tag, not on `dev`, and record any difference here.
 
 ## Framing
 
@@ -87,7 +89,7 @@ The fields this server uses (the base messages below) are older than the cut. CP
 
 ## Messages the server sends or reads
 
-Ids are from `aioesphomeapi` v46.34.0 `MESSAGE_TYPE_TO_PROTO`. Those marked * were also seen in `api.proto`.
+Ids are from `aioesphomeapi` v46.34.0 `MESSAGE_TYPE_TO_PROTO`. Those marked * were also seen in `api.proto`; the ones used in CP3 were read from `api.proto` at the 2026.11.3 tag.
 
 | Id | Message | Direction | Used in |
 |---|---|---|---|
@@ -99,28 +101,28 @@ Ids are from `aioesphomeapi` v46.34.0 `MESSAGE_TYPE_TO_PROTO`. Those marked * we
 | 8* | PingResponse | both | CP2 |
 | 9* | DeviceInfoRequest | client to server | CP2 |
 | 10* | DeviceInfoResponse | server to client | CP2 |
-| 11* | ListEntitiesRequest | client to server | CP3 |
+| 11* | ListEntitiesRequest | client to server | CP2, CP3 |
 | 12* | ListEntitiesBinarySensorResponse | server to client | CP3 |
 | 16* | ListEntitiesSensorResponse (not used) | server to client | not used |
 | 17* | ListEntitiesSwitchResponse | server to client | CP3 |
-| 18 | ListEntitiesTextSensorResponse | server to client | CP3 |
-| 19* | ListEntitiesDoneResponse | server to client | CP3 |
-| 20* | SubscribeStatesRequest | client to server | CP3 |
+| 18* | ListEntitiesTextSensorResponse | server to client | CP3 |
+| 19* | ListEntitiesDoneResponse | server to client | CP2, CP3 |
+| 20* | SubscribeStatesRequest | client to server | CP2, CP3 |
 | 21* | BinarySensorStateResponse | server to client | CP3 |
 | 26* | SwitchStateResponse | server to client | CP3 |
-| 27 | TextSensorStateResponse | server to client | CP3 |
+| 27* | TextSensorStateResponse | server to client | CP3 |
 | 33* | SwitchCommandRequest | client to server | CP3 |
 | 41 | ListEntitiesServicesResponse | server to client | CP4 |
 | 42 | ExecuteServiceRequest | client to server | CP4 |
 | 131 | ExecuteServiceResponse | server to client | CP4 |
-| 49 | ListEntitiesNumberResponse | server to client | CP3 |
-| 50 | NumberStateResponse | server to client | CP3 |
-| 51 | NumberCommandRequest | client to server | CP3 |
-| 52 | ListEntitiesSelectResponse | server to client | CP3 |
-| 53 | SelectStateResponse | server to client | CP3 |
-| 54 | SelectCommandRequest | client to server | CP3 |
-| 61 | ListEntitiesButtonResponse | server to client | CP3 |
-| 62 | ButtonCommandRequest | client to server | CP3 |
+| 49* | ListEntitiesNumberResponse | server to client | CP3 |
+| 50* | NumberStateResponse | server to client | CP3 |
+| 51* | NumberCommandRequest | client to server | CP3 |
+| 52* | ListEntitiesSelectResponse | server to client | CP3 |
+| 53* | SelectStateResponse | server to client | CP3 |
+| 54* | SelectCommandRequest | client to server | CP3 |
+| 61* | ListEntitiesButtonResponse | server to client | CP3 |
+| 62* | ButtonCommandRequest | client to server | CP3 |
 | 149* | DeviceCapabilitiesRequest | client to server | CP2 |
 | 150* | DeviceCapabilitiesResponse | server to client | CP2 |
 
@@ -130,7 +132,7 @@ Not used: ids 3 and 4 (reserved, password login), 124 and 125 (the messages that
 
 ## Base messages (built in CP1)
 
-CP1 has the codecs for the messages below and nothing else; the entity, command and service messages are added in CP3 and CP4, when their fields are read. Field numbers and limits (in bytes) are from `api.proto` on `dev` (see above).
+CP1 has the codecs for the messages below. Field numbers and limits (in bytes) are from `api.proto` on `dev` (see above).
 
 | Message | Fields |
 |---|---|
@@ -143,12 +145,49 @@ CP1 has the codecs for the messages below and nothing else; the entity, command 
 
 The codecs follow these rules: a zero number, a false flag and an empty string are not written (proto3); every string and byte field has a limit; text must be valid UTF-8; unknown fields are skipped; groups, a number over ten bytes, a 32-bit number that does not fit, and a field cut short are refused; a plaintext frame is limited to 64 KiB. `DeviceInfoResponse` refuses a MAC address that is not like `AA:BB:CC:DD:EE:FF`.
 
+## Entity messages (built in CP3)
+
+Read from `api.proto` at the 2026.11.3 tag. Every list message starts with `1 object_id` (string, at most 120), `2 key` (fixed32) and `3 name` (string, at most 120); field 4 is reserved. A `device_id` field exists in each message for sub-devices; this server never sends it and ignores it when it reads a command. Floats are fixed32. Numbers in the table are field numbers.
+
+| Message | Fields after 1 to 3 |
+|---|---|
+| ListEntitiesBinarySensorResponse | 5 `device_class` (47); 6 `is_status_binary_sensor`; 7 `disabled_by_default`; 8 `icon` (63); 9 `entity_category` |
+| ListEntitiesSwitchResponse | 5 `icon`; 6 `assumed_state`; 7 `disabled_by_default`; 8 `entity_category`; 9 `device_class` |
+| ListEntitiesTextSensorResponse | 5 `icon`; 6 `disabled_by_default`; 7 `entity_category`; 8 `device_class` |
+| ListEntitiesNumberResponse | 5 `icon`; 6 `min_value`; 7 `max_value`; 8 `step`; 9 `disabled_by_default`; 10 `entity_category`; 11 `unit_of_measurement` (63); 12 `mode` (0 auto, 1 box, 2 slider); 13 `device_class` |
+| ListEntitiesSelectResponse | 5 `icon`; 6 `options` (repeated string); 7 `disabled_by_default`; 8 `entity_category` |
+| ListEntitiesButtonResponse | 5 `icon`; 6 `disabled_by_default`; 7 `entity_category`; 8 `device_class` |
+| BinarySensorStateResponse | 1 `key`; 2 `state`; 3 `missing_state` |
+| SwitchStateResponse | 1 `key`; 2 `state`; 3 `device_id`; 4 `missing_state` |
+| TextSensorStateResponse | 1 `key`; 2 `state` (string); 3 `missing_state` |
+| NumberStateResponse | 1 `key`; 2 `state` (float); 3 `missing_state` |
+| SelectStateResponse | 1 `key`; 2 `state` (string); 3 `missing_state` |
+| SwitchCommandRequest | 1 `key`; 2 `state`; 3 `device_id` |
+| NumberCommandRequest | 1 `key`; 2 `state` (float); 3 `device_id` |
+| SelectCommandRequest | 1 `key`; 2 `state` (string); 3 `device_id` |
+| ButtonCommandRequest | 1 `key`; 2 `device_id` |
+
+The switch state has `missing_state` at 4, not 3: `device_id` comes before it.
+
+The protocol sets no limit on the select and text state strings. This server writes and accepts at most 255 bytes, and closes a client that sends more in a command.
+
+## How the entities work (built in CP3)
+
+- **Keys.** An entity's key is the FNV-1 hash (32 bits) of its object id, so it is the same on every run and for every client. ESPHome documents FNV-1 for its own ids; a client treats a key as an opaque number, and a test checks that the 13 keys are different.
+- **Listing.** Each `ListEntitiesRequest` builds the list again, so the select options (the cameras) are current. The client's list is remembered, and commands and states use it.
+- **States.** After `SubscribeStatesRequest` the client gets the state of every entity that has one (10 of the 13; buttons have none). After that it gets only the states that changed. The server checks every second (`Limits.pushIntervalMs`) and right after a command from that client, by comparing the encoded message with the last one sent. Polling was chosen instead of a hook in every place a setting can change, so a change made on the device or over HTTP reaches Home Assistant up to a second later.
+- **Commands.** A command for a key that is not in the client's list is ignored, as is one the entity refuses. The tour interval accepts a finite number from 5 to 3600 and rounds it. A select accepts only a listed option. A command whose payload is not valid closes the connection.
+- **No setting is stored by the entities themselves.** The backend stores them: burn-in, player and low-power use the same preferences as the HTTP routes. The tour interval has no HTTP counterpart as a saved value (the route takes it with each request), so it is saved in the app preferences as `esphome_tour_interval` (default 10 s). The Start tour button uses it.
+- **Default stream.** The select offers `None` and the stream names of the saved cameras. `None` clears the default stream; a camera named `None` is not offered.
+- **Categories.** The five settings (burn-in, low-power, player, tour interval, default stream) are config entities; Protocol and Screen open are diagnostic. Home Assistant shows these apart from the main controls.
+- **One backend.** `HomeBackend` is what the entities read and do. `HomeControls` implements it inside the web server, on the same state and with the same screen callbacks as the routes (the 202 rule applies: a command the screen cannot take is kept, and the log says so). It repeats the few lines of each action instead of calling the route handlers, which take HTTP sessions and give HTTP responses; the repeated actions are stop, tour start and stop, burn-in, and the default stream. `LiveHomeBackend` finds the web server's controls each time, so the two servers restart separately; with no web server it reports defaults and ignores commands.
+
 ## Server behaviour (built in CP2)
 
 `EsphomeServer` is a plain JVM class. The service runs it under a second `ServerSupervisor` (the one that runs the web server), so a busy port is retried with the same backoff.
 
 - A client must open with a hello. It is answered with the API version, the release string and the device name. Until then nothing else is answered.
-- After the hello: device info, an empty capabilities answer, ping, the entity list (empty until CP3), a state subscription (no answer needed until CP3), and disconnect. An id the server does not know is ignored, as ESPHome does.
+- After the hello: device info, an empty capabilities answer, ping, the entity list, a state subscription, commands, and disconnect. An id the server does not know is ignored, as ESPHome does.
 - A client is closed without a reason when it sends anything but a hello first, a second hello, a frame that is not valid or over 64 KiB, a known message with a bad payload, or nothing for too long. At most 4 clients are served; a fifth is closed at once.
 - Time limits: 30 s for each read until the hello has arrived, then 120 s of silence. Home Assistant's client pings every 20 s. The limits are per read, so a client that sends one byte at a time can hold a slot, which is accepted on a local network.
 - The log holds events (a client was closed, and the kind of reason), never what a client sent.
@@ -161,10 +200,10 @@ The codecs follow these rules: a zero number, a false flag and an empty string a
 - `APIClient(address, port, password=None, *, client_info, expected_name, expected_mac, noise_psk, ...)`: `client_base.py` at v46.34.0.
 - `connect(login=True)`, `api_version`, `device_info()`, `list_entities_services()`: the README at v46.34.0. The script passes `login=True` only if the argument exists.
 - `APIVersion` has `major` and `minor`; `DeviceInfo` has `name`, `mac_address`, `esphome_version`, `model`, `manufacturer`, `friendly_name`, `api_encryption_supported`: `model.py` at v46.34.0.
-- `list_entities_services()` returns `tuple[list[EntityInfo], list[UserService]]`: `client.py` on the main branch (commit `102a754`), not at the tag.
+- `list_entities_services()` returns `tuple[list[EntityInfo], list[UserService]]`; `subscribe_states(on_state)` takes a callback; `switch_command(key, state, device_id=0)` and `button_command(key, device_id=0)` are plain functions: `client.py` on the main branch (commit `102a754`), not at the tag.
 - `expected_mac` is lower case without separators: the docstring in `client_base.py`.
 
-The interop test only proves that the client and this server agree; it does not check them against Home Assistant.
+In its "home" mode the script lists the 13 entities, subscribes, waits for the 10 states, checks the values the client decodes (a float, selects, text sensors, binary sensors), sends a switch command and a button command, and waits for the new switch state. The interop test then checks the backend saw both commands. It proves that the client and this server agree; it does not check them against Home Assistant.
 
 ## Facts that shape the code
 
@@ -173,19 +212,23 @@ Read from `api_connection.cpp` at the 2026.11.3 tag (the file is cut off before 
 - Keepalive at the tag: the ESPHome device sends a ping after the idle time (`KEEPALIVE_TIMEOUT_MS`) and drops a client that has not answered within 2.5 times that. The `dev` proto describes a configurable interval and 1.5 times; that is newer than the tag.
 - Handshake: ESPHome drops a client that has not finished the hello within 60 s. The time starts at the connection, and a ping before the hello does not restart it. This server uses 30 s per read.
 - Entity keys at the tag are `get_object_id_hash()` of the entity, the hash of its object id. Clients treat a key as an opaque number.
-- Entity messages carry `key` (a `fixed32`) and `name`. A key is unique only within its platform and device.
+- A key is unique only within its platform and device.
 - A client at API 1.15 or newer asks `DeviceCapabilitiesRequest` and reads the feature flags from the answer instead of from `DeviceInfoResponse`. The server answers with an empty `DeviceCapabilitiesResponse`, meaning no optional feature.
 - If anything fails in the first two steps (hello and its answer), both sides close the connection at once and no disconnect message is sent.
 - When a device has no encryption key and the client opens with a Noise hello, ESPHome switches the connection to Noise with a key of 32 zero bytes, so a key can be set without being sent in plaintext. We are always provisioned, so we never accept that key. `aioesphomeapi` has the same constant (`ZERO_NOISE_PSK`). Home Assistant also uses a deliberately wrong key to make a device send its hello; CP6 must read the ESPHome Noise frame helper to see exactly what the server sends after a failed handshake before it writes this part.
 
 ## Still to read
 
-- CP3: the field list of each entity message in the table (binary sensor, switch, text sensor, number, select, button) and of its state and command messages, at the 2026.11.3 tag.
-- CP4: the field lists of `ListEntitiesServicesResponse`, `ExecuteServiceRequest` and `ExecuteServiceResponse`, at the same tag.
+- CP4: the field lists of `ListEntitiesServicesResponse`, `ExecuteServiceRequest` and `ExecuteServiceResponse`, at the 2026.11.3 tag.
 - CP6: what the server sends after a wrong Noise key.
 - CP9: the API version a real 2026.11.x device reports, checked against a real Home Assistant.
 
 Each checkpoint records what it read in this note.
+
+## Not tested yet
+
+- `HomeControls` runs on Android types (`SharedPreferences`), and the unit tests have none. It is first exercised by the emulator tests in the pull request into `main`, and by Home Assistant in CP9.
+- The state check every second has not been measured on a real device.
 
 ## Threat model
 
@@ -193,7 +236,7 @@ Each checkpoint records what it read in this note.
 - A client that has not finished the handshake can do nothing, and times out.
 - Every frame and field has a size limit. A wrong key, a bad handshake or an oversized frame closes the connection without a detailed reason.
 - The key is never logged, never put in a message, and returned only by the routes meant to show it (CP8), which need the access code.
-- No camera source URL and no go2rtc credential crosses this API.
+- No camera source URL and no go2rtc credential crosses this API. The default stream select shows stream names only.
 - The mDNS record names the device and carries no secret.
 
 ## Checkpoints
