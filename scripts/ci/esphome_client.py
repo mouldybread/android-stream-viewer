@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Runs the real aioesphomeapi client against the ESPHome server under test (CP2, CP3 and CP4 of #42).
+"""Runs the real aioesphomeapi client against the ESPHome server under test (CP2 to CP5 of #42).
 
-Usage: esphome_client.py PORT EXPECTED_NAME EXPECTED_MAC [home]
+Usage: esphome_client.py PORT EXPECTED_NAME EXPECTED_MAC [home|cameras]
 
-Without "home" it connects over plaintext the way Home Assistant does (with the expected name and
+Without a mode it connects over plaintext the way Home Assistant does (with the expected name and
 MAC address checked), reads the API version, the device info and the entity list (which must be
 empty: the server has no backend), and disconnects.
 
@@ -15,6 +15,10 @@ checks that the backend received both commands. The script does not call a servi
 calls are tested over raw sockets in EsphomeServerServicesTest, because the signature of
 execute_service was not read at v46.34.0.
 
+With "cameras" the backend also has two saved cameras (HALL, enabled and playing, and DOOR, not
+enabled). The script then also expects the Show camera select and a Tour switch for each camera,
+13 states in all, checks their values, and switches the DOOR camera on.
+
 Exit code 0 means everything matched; any other result is a failure, with the reason on stderr.
 
 The client version is pinned in .github/workflows/pr.yml and in docs/design/esphome.md. The calls
@@ -24,7 +28,8 @@ DeviceInfo fields) and on its main branch (list_entities_services() returns a tu
 services; subscribe_states(on_state), switch_command(key, state) and button_command(key) are
 plain functions, not coroutines). The attributes read on a service, name and args (each with a
 name), were not read in either place: they are the field names of the message, which the client
-model uses as attribute names. If they are wrong, this script fails and says which one.
+model uses as attribute names. If they are wrong, this script fails and says which one. The same
+holds for `missing_state` on a select state, which the script does not read.
 """
 
 import asyncio
@@ -38,28 +43,28 @@ from aioesphomeapi import APIClient
 EXPECTED_API_VERSION = (1, 19)
 EXPECTED_ESPHOME_VERSION = "2026.11.3"
 
-EXPECTED_ENTITY_NAMES = sorted(
-    [
-        "Stop",
-        "Stop tour",
-        "Start tour",
-        "Burn-in protection",
-        "Low-power mode",
-        "Player",
-        "Tour interval",
-        "Playing now",
-        "Playing",
-        "Tour active",
-        "Screen open",
-        "Protocol",
-        "Default stream",
-    ]
-)
+EXPECTED_ENTITY_NAMES = [
+    "Stop",
+    "Stop tour",
+    "Start tour",
+    "Burn-in protection",
+    "Low-power mode",
+    "Player",
+    "Tour interval",
+    "Playing now",
+    "Playing",
+    "Tour active",
+    "Screen open",
+    "Protocol",
+    "Default stream",
+]
+EXPECTED_CAMERA_ENTITY_NAMES = ["Show camera", "Tour: Hall camera", "Tour: Door camera"]
 EXPECTED_SERVICES = {
     "play_stream": ["stream_name", "protocol"],
     "start_tour": ["duration"],
 }
 STATE_COUNT = 10  # the three buttons have no state
+CAMERA_STATE_COUNT = 3  # the Show camera select and the two Tour switches
 
 
 def check(condition: bool, message: str) -> None:
@@ -90,18 +95,21 @@ def check_services(services) -> None:
     check(len(keys) == len(found), "two services share a key")
 
 
-async def check_home(client: APIClient, entities) -> None:
+async def check_home(client: APIClient, entities, cameras: bool) -> None:
+    expected_names = sorted(EXPECTED_ENTITY_NAMES + (EXPECTED_CAMERA_ENTITY_NAMES if cameras else []))
+    state_count = STATE_COUNT + (CAMERA_STATE_COUNT if cameras else 0)
+
     by_name = {entity.name: entity for entity in entities}
     check(
-        sorted(by_name) == EXPECTED_ENTITY_NAMES,
-        f"entity names are {sorted(by_name)!r}, expected {EXPECTED_ENTITY_NAMES!r}",
+        sorted(by_name) == expected_names,
+        f"entity names are {sorted(by_name)!r}, expected {expected_names!r}",
     )
     check(len({entity.key for entity in entities}) == len(entities), "two entities share a key")
 
     states = {}
     client.subscribe_states(lambda state: states.__setitem__(state.key, state))
-    await wait_until(lambda: len(states) >= STATE_COUNT, f"{STATE_COUNT} states")
-    check(len(states) == STATE_COUNT, f"expected {STATE_COUNT} states, got {len(states)}")
+    await wait_until(lambda: len(states) >= state_count, f"{state_count} states")
+    check(len(states) == state_count, f"expected {state_count} states, got {len(states)}")
 
     def state_of(name: str):
         return states[by_name[name].key].state
@@ -116,6 +124,16 @@ async def check_home(client: APIClient, entities) -> None:
     check(state_of("Tour interval") == 10.0, f"Tour interval is {state_of('Tour interval')!r}")
     check(state_of("Default stream") == "None", f"Default stream is {state_of('Default stream')!r}")
 
+    if cameras:
+        check(state_of("Show camera") == "HALL", f"Show camera is {state_of('Show camera')!r}")
+        check(state_of("Tour: Hall camera") is True, "the Hall camera is not enabled")
+        check(state_of("Tour: Door camera") is False, "the Door camera is not disabled")
+        door = by_name["Tour: Door camera"]
+        client.switch_command(door.key, True)
+        await wait_until(
+            lambda: states[door.key].state is True, "the Door camera switch to turn on"
+        )
+
     low_power = by_name["Low-power mode"]
     client.switch_command(low_power.key, True)
     await wait_until(
@@ -125,7 +143,7 @@ async def check_home(client: APIClient, entities) -> None:
     await asyncio.sleep(0.3)
 
 
-async def run(port: int, name: str, mac: str, home: bool) -> None:
+async def run(port: int, name: str, mac: str, mode: str) -> None:
     client = APIClient(
         "127.0.0.1",
         port,
@@ -160,9 +178,9 @@ async def run(port: int, name: str, mac: str, home: bool) -> None:
         check(info.manufacturer == "Stream Viewer", f"manufacturer is {info.manufacturer!r}")
 
         entities, services = await client.list_entities_services()
-        if home:
+        if mode:
             check_services(list(services))
-            await check_home(client, list(entities))
+            await check_home(client, list(entities), mode == "cameras")
         else:
             check(list(services) == [], f"expected no services, got {services!r}")
             check(list(entities) == [], f"expected no entities, got {entities!r}")
@@ -170,15 +188,16 @@ async def run(port: int, name: str, mac: str, home: bool) -> None:
         await client.disconnect()
 
     check(not client.is_connected, "the client is still connected after disconnect()")
-    print(f"OK: {name} {mac} API {version.major}.{version.minor}" + (" with entities" if home else ""))
+    print(f"OK: {name} {mac} API {version.major}.{version.minor}" + (f" with entities ({mode})" if mode else ""))
 
 
 def main() -> int:
-    if len(sys.argv) not in (4, 5) or (len(sys.argv) == 5 and sys.argv[4] != "home"):
+    if len(sys.argv) not in (4, 5) or (len(sys.argv) == 5 and sys.argv[4] not in ("home", "cameras")):
         print(__doc__, file=sys.stderr)
         return 2
+    mode = sys.argv[4] if len(sys.argv) == 5 else ""
     try:
-        asyncio.run(run(int(sys.argv[1]), sys.argv[2], sys.argv[3], len(sys.argv) == 5))
+        asyncio.run(run(int(sys.argv[1]), sys.argv[2], sys.argv[3], mode))
     except Exception as error:  # noqa: BLE001 - any failure must fail the check
         print(f"FAILED: {type(error).__name__}: {error}", file=sys.stderr)
         return 1

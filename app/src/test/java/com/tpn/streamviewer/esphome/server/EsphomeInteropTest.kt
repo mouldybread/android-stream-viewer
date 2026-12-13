@@ -1,6 +1,7 @@
 package com.tpn.streamviewer.esphome.server
 
 import com.tpn.streamviewer.esphome.DeviceIdentity
+import com.tpn.streamviewer.esphome.entities.CameraFakeBackend
 import com.tpn.streamviewer.esphome.entities.FakeHomeBackend
 import com.tpn.streamviewer.esphome.entities.HomeState
 import java.io.File
@@ -44,6 +45,21 @@ class EsphomeInteropTest {
         try {
             runClient(server, "home")
             assertEquals(listOf("lowPower:true", "stop"), backend.calls.toList())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `the aioesphomeapi client also sees the camera entities and switches a camera`() {
+        assumeInterop()
+        val backend = CameraFakeBackend()
+        backend.fake.home = HomeState(playing = true, playingNow = "HALL", player = "media3")
+        val server = EsphomeServer.start(identity, 0, EsphomeServer.Limits(pushIntervalMs = 100L), backend)
+        try {
+            runClient(server, "cameras")
+            assertEquals(listOf("lowPower:true", "stop"), backend.fake.calls.toList())
+            assertEquals(listOf("camera:id2:true"), backend.cameraCalls.toList())
         } finally {
             server.stop()
         }
