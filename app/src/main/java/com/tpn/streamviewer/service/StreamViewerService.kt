@@ -14,10 +14,19 @@ import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.tpn.streamviewer.AndroidWebServer
+import com.tpn.streamviewer.BuildConfig
 import com.tpn.streamviewer.MainActivity
 import com.tpn.streamviewer.R
 import com.tpn.streamviewer.data.CameraStore
+import com.tpn.streamviewer.esphome.EsphomeIdentityStore
+import com.tpn.streamviewer.esphome.EsphomeKeyStore
+import com.tpn.streamviewer.esphome.EsphomeMdns
+import com.tpn.streamviewer.esphome.EsphomeRuntime
+import com.tpn.streamviewer.esphome.EsphomeSettings
+import com.tpn.streamviewer.esphome.LiveHomeBackend
+import com.tpn.streamviewer.esphome.server.EsphomeServer
 import com.tpn.streamviewer.net.LocalAddress
+import com.tpn.streamviewer.security.PrefsSecretStore
 import com.tpn.streamviewer.supervisor.ManagedServer
 import com.tpn.streamviewer.supervisor.ServerSupervisor
 import com.tpn.streamviewer.supervisor.SupervisorState
@@ -28,6 +37,21 @@ import fi.iki.elonen.NanoHTTPD
  * A [ServerSupervisor] keeps the server alive: every start, the 60 second check and every retry
  * call its reconcile(). The Activity is only a screen that attaches to [ServerHolder.display].
  * [ServiceWatchdog] starts the service again when the system stopped it after a process kill.
+ *
+ * A second [ServerSupervisor] runs the ESPHome API server (#42) the same way. It is switched by
+ * [EsphomeSettings.enabled], which is off by default, so by default it starts nothing. The
+ * ESPHome server reads and controls the app through the web server's controls, found through
+ * [ServerHolder.server] each time, so either server can restart without the other.
+ *
+ * The ESPHome server uses the Noise key of [EsphomeKeyStore], made the first time the server
+ * starts. Plaintext clients are served only in debug builds; a release build accepts encrypted
+ * clients only. The mDNS record ([EsphomeMdns]) is made after the ESPHome server is listening
+ * and removed before it stops, so Home Assistant never finds a device that is not there.
+ *
+ * The page switches the ESPHome server through [EsphomeRuntime]: the web route saves the switch
+ * and calls [EsphomeRuntime.onSettingsChanged], which this service answers with a reconcile on
+ * the main thread. While the server runs it is in [EsphomeRuntime.link], so the page can show the
+ * clients and close them when the key changes.
  */
 class StreamViewerService : Service() {
     private val tag = "StreamViewerService"
@@ -36,6 +60,8 @@ class StreamViewerService : Service() {
     private var periodicCheck: Runnable? = null
     private var destroyed = false
     private lateinit var supervisor: ServerSupervisor
+    private lateinit var esphomeSupervisor: ServerSupervisor
+    private var lastEsphomeState: SupervisorState? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -54,11 +80,32 @@ class StreamViewerService : Service() {
                 stopSelf()
             }
         )
+
+        val secrets = PrefsSecretStore(applicationContext)
+        val esphomeSettings = EsphomeSettings(secrets)
+        esphomeSupervisor = ServerSupervisor(
+            scheduler = HandlerScheduler(handler),
+            isEnabled = { esphomeSettings.enabled },
+            prepare = {},
+            startServer = { startEsphomeServer(secrets) },
+            onState = { state ->
+                // The check runs every minute; only a change is worth a log line.
+                if (state != lastEsphomeState) {
+                    lastEsphomeState = state
+                    Log.i(tag, "ESPHome API: $state")
+                }
+            }
+        )
+        // The web route calls this from its own thread; the supervisor must run on the main one.
+        EsphomeRuntime.onSettingsChanged = {
+            handler.post { if (!destroyed) esphomeSupervisor.reconcile() }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ServiceWatchdog.arm(applicationContext)
         supervisor.reconcile()
+        esphomeSupervisor.reconcile()
         schedulePeriodicCheck()
         return if (supervisor.isShutDown) START_NOT_STICKY else START_STICKY
     }
@@ -70,13 +117,17 @@ class StreamViewerService : Service() {
         periodicCheck?.let { handler.removeCallbacks(it) }
         periodicCheck = null
         ServerHolder.display.onNeedDisplay = {}
+        EsphomeRuntime.onSettingsChanged = null
+        esphomeSupervisor.shutdown()
         supervisor.shutdown()
+        EsphomeRuntime.link = null
         super.onDestroy()
     }
 
     private fun schedulePeriodicCheck() {
         val check = periodicCheck ?: Runnable {
             supervisor.reconcile()
+            esphomeSupervisor.reconcile()
             if (!supervisor.isShutDown) {
                 periodicCheck?.let { handler.postDelayed(it, CHECK_INTERVAL_MS) }
             }
@@ -109,6 +160,37 @@ class StreamViewerService : Service() {
 
             override fun stop() {
                 if (ServerHolder.server === server) ServerHolder.server = null
+                server.stop()
+            }
+        }
+    }
+
+    private fun startEsphomeServer(secrets: PrefsSecretStore): ManagedServer {
+        val keys = EsphomeKeyStore(secrets)
+        // Make the key now, so it exists before the first client and before the page shows it.
+        keys.key().fill(0)
+        val identity = EsphomeIdentityStore(secrets).identity()
+        val server = EsphomeServer.start(
+            identity,
+            EsphomeSettings.PORT,
+            EsphomeServer.Limits(allowPlaintext = BuildConfig.DEBUG),
+            LiveHomeBackend { ServerHolder.server?.homeBackend() },
+            noiseKey = { keys.key() }
+        ) { Log.i("EsphomeServer", it) }
+        // The page reads the client count and closes the clients through this link.
+        EsphomeRuntime.link = server
+
+        // After the server is listening. start() reports its own problems and does not throw.
+        val mdns = EsphomeMdns(applicationContext) { Log.i("EsphomeMdns", it) }
+        mdns.start(identity, EsphomeSettings.PORT)
+
+        return object : ManagedServer {
+            override val isAlive: Boolean get() = server.isAlive
+
+            override fun stop() {
+                if (EsphomeRuntime.link === server) EsphomeRuntime.link = null
+                // First, so Home Assistant stops finding a device that is going away.
+                mdns.stop()
                 server.stop()
             }
         }

@@ -13,7 +13,7 @@ The examples use `curl.exe`, which is what Windows ships. In PowerShell, put JSO
 ## Requests and responses
 
 - Bodies are JSON, at most 64 KiB, and need a `Content-Length` header. Chunked bodies get 411.
-- Every JSON error is `{"success": false, "message": "..."}`. Success bodies are `{"success": true, "message": "..."}` plus the fields listed per route. The read routes (`/api/cameras`, `/api/status`, `/api/tour/status`, `/api/default`, `/api/settings`, `/api/burn-in/status`, `/api/discover`) return their data directly.
+- Every JSON error is `{"success": false, "message": "..."}`. Success bodies are `{"success": true, "message": "..."}` plus the fields listed per route. The read routes (`/api/cameras`, `/api/status`, `/api/tour/status`, `/api/default`, `/api/settings`, `/api/burn-in/status`, `/api/discover`, `/api/esphome/status`, `/api/esphome/key`) return their data directly.
 - Fields must have the right type. A missing field or a wrong type is a 400 that names the field.
 
 | Status | Meaning |
@@ -154,7 +154,7 @@ curl.exe -X POST -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/scan-cam
 
 ### GET /api/status
 
-Returns `playing`, `streamName`, `protocol`, `tourActive`, `go2rtcUrl` (credentials removed), `defaultStream`, `displayAttached`, `player`, `lowPower` and `playback`. `displayAttached` is false when the Stream Viewer screen is closed; nothing plays then, and `playing` is false. `player` and `lowPower` are the saved settings (see `GET /api/settings`). `playback` says what the screen is doing and has `player`, `droppedFrames`, `totalFrames`, `fps`, `width`, `height`, `codec`, `transport`, `liveEdgeLagMs` and `reconnects`. `playback.player` is the player in use (`webview` or `media3`), which differs from `player` when the Media3 player failed for a camera and the app fell back to the WebView. A value that cannot be measured is `null`, never a guess. The Media3 player reports everything except `totalFrames`, and `transport` is `rtp-tcp`. The WebView reports what the stream page measures: the frame counters, `fps`, the size, `codec`, `transport` (`webrtc` or `mse`), `liveEdgeLagMs` (MSE only) and `reconnects`; right after a start only `player` is set until the page's first report. See `docs/design/playback.md`.
+Returns `playing`, `streamName`, `protocol`, `tourActive`, `go2rtcUrl` (credentials removed), `defaultStream`, `displayAttached`, `player`, `lowPower`, `tourInterval` and `playback`. `displayAttached` is false when the Stream Viewer screen is closed; nothing plays then, and `playing` is false. `player`, `lowPower` and `tourInterval` are the saved settings (see `GET /api/settings`). `playback` says what the screen is doing and has `player`, `droppedFrames`, `totalFrames`, `fps`, `width`, `height`, `codec`, `transport`, `liveEdgeLagMs` and `reconnects`. `playback.player` is the player in use (`webview` or `media3`), which differs from `player` when the Media3 player failed for a camera and the app fell back to the WebView. A value that cannot be measured is `null`, never a guess. The Media3 player reports everything except `totalFrames`, and `transport` is `rtp-tcp`. The WebView reports what the stream page measures: the frame counters, `fps`, the size, `codec`, `transport` (`webrtc` or `mse`), `liveEdgeLagMs` (MSE only) and `reconnects`; right after a start only `player` is set until the page's first report. See `docs/design/playback.md`.
 
 Required fields: none
 
@@ -174,7 +174,7 @@ curl.exe -X POST -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/stop
 
 ### POST /api/tour/start
 
-Starts the tour over the enabled cameras; 400 when none is enabled. Optional: `duration`, a whole number of seconds from 1 to 3600 (default 10). A tour never switches faster than every 5 seconds. Returns `cameraCount` and `duration`. The body can be left out. When the screen is not open the answer is 202 with `queued: true` and the tour starts when it opens.
+Starts the tour over the enabled cameras; 400 when none is enabled. Optional: `duration`, a whole number of seconds from 1 to 3600 (default: the saved tour interval, 10 until it is changed; see `POST /api/settings`). A tour never switches faster than every 5 seconds. Returns `cameraCount` and `duration`. The body can be left out. When the screen is not open the answer is 202 with `queued: true` and the tour starts when it opens.
 
 Required fields: none
 
@@ -224,7 +224,7 @@ curl.exe -X POST -H "X-Access-Code: <CODE>" -H "Content-Type: application/json" 
 
 ### GET /api/settings
 
-Returns the saved playback settings: `player` (`webview` or `media3`; default `webview`) and `lowPower` (true or false; default false).
+Returns the saved playback settings: `player` (`webview` or `media3`; default `webview`) , `lowPower` (true or false; default false) and `tourInterval` (seconds per camera, 5 to 3600; default 10), the same value as the Tour interval in Home Assistant.
 
 Required fields: none
 
@@ -234,7 +234,7 @@ curl.exe -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/settings
 
 ### POST /api/settings
 
-Saves one or both playback settings. `player` is `webview` or `media3`, in any letter case; `lowPower` is true or false. A field that is left out keeps its value. 400 when neither field is sent or a value is not allowed. Returns `player` and `lowPower`. The setting is read when a stream starts, so it applies to the next camera that starts, not to the one on screen. With `media3` the device plays the stream over RTSP from go2rtc (port 8554 must be reachable from the device); if that fails three times in a row for a camera, the app plays that camera with the WebView for 30 minutes and then tries Media3 again. `lowPower` is saved but changes nothing yet.
+Saves one or more settings. `player` is `webview` or `media3`, in any letter case; `lowPower` is true or false; `tourInterval` is a whole number of seconds from 5 to 3600, the time each camera is shown by a tour, which the page and Home Assistant share. A field that is left out keeps its value. 400 when no field is sent or a value is not allowed. Returns `player`, `lowPower` and `tourInterval`. The setting is read when a stream starts, so it applies to the next camera that starts, not to the one on screen. With `media3` the device plays the stream over RTSP from go2rtc (port 8554 must be reachable from the device); if that fails three times in a row for a camera, the app plays that camera with the WebView for 30 minutes and then tries Media3 again. `lowPower` is saved but changes nothing yet.
 
 Required fields: none
 
@@ -272,6 +272,46 @@ Required fields: enabled
 curl.exe -X POST -H "X-Access-Code: <CODE>" -H "Content-Type: application/json" -d '{\"enabled\": true}' http://<DEVICE_IP>:9090/api/burn-in/toggle
 ```
 
+### GET /api/esphome/status
+
+Returns the state of the ESPHome API that Home Assistant connects to, which is a separate server on port 6053 (see `docs/design/esphome.md`). `enabled` is the saved switch, `running` is whether the server is listening (it can lag a moment behind `enabled`, and stays false while port 6053 is busy), `name` is the device name Home Assistant sees, `port` is 6053 and `clients` is the number of clients connected now. The answer never holds the encryption key.
+
+Required fields: none
+
+```powershell
+curl.exe -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/esphome/status
+```
+
+### POST /api/esphome/settings
+
+Turns the ESPHome API on or off. `enabled` must be true or false. It is off until you turn it on. The setting is saved and the server starts or stops at once. Turning it off disconnects every client. Returns `enabled`.
+
+Required fields: enabled
+
+```powershell
+curl.exe -X POST -H "X-Access-Code: <CODE>" -H "Content-Type: application/json" -d '{\"enabled\": true}' http://<DEVICE_IP>:9090/api/esphome/settings
+```
+
+### GET /api/esphome/key
+
+Returns `key`, the encryption key of the ESPHome API: 32 random bytes as base64 (44 characters), which is the form Home Assistant asks for when you add the device. The key is made the first time it is needed and stays the same until it is replaced. A release build accepts encrypted connections only. The key is in the answer of this route and of `POST /api/esphome/regenerate-key` and nowhere else, and it is never logged. It travels over plain HTTP like the access code, so only read it on a network you trust.
+
+Required fields: none
+
+```powershell
+curl.exe -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/esphome/key
+```
+
+### POST /api/esphome/regenerate-key
+
+Makes a new encryption key, saves it, then disconnects every ESPHome client, so a client that connects again must use the new key. Home Assistant stays disconnected until you give it the new key. Returns `key` and `disconnected` (the number of clients that were closed). There is no undo: the old key is gone.
+
+Required fields: none
+
+```powershell
+curl.exe -X POST -H "X-Access-Code: <CODE>" http://<DEVICE_IP>:9090/api/esphome/regenerate-key
+```
+
 ## Launching a camera with an intent
 
 `com.tpn.streamviewer/.MainActivity` accepts the string extra `camera_name`. A launcher that sends the value as a number or a boolean (a camera named `1` or `true`) works too. The value is matched against the camera name or stream name, ignoring case, and can only select a camera that is already saved. Other extras are ignored.
@@ -289,3 +329,4 @@ adb shell am start -n com.tpn.streamviewer/.MainActivity --es camera_name "FRONT
 - `GET /api/camera-names` replaces commas inside names with spaces.
 - The server runs in a foreground service with a notification, starts after a reboot, and stays on port 9090. A play or tour command sent while the screen is closed answers 202. `GET /api/status` has `displayAttached`.
 - `GET` and `POST /api/settings` are new (`player`, `lowPower`), and `GET /api/status` has `player`, `lowPower` and `playback`. All are additions; nothing was removed. The Media3 player is opt-in; the WebView stays the default.
+- The `/api/esphome/` routes are new: `GET /api/esphome/status`, `POST /api/esphome/settings`, `GET /api/esphome/key` and `POST /api/esphome/regenerate-key`. They are additions; nothing was removed.

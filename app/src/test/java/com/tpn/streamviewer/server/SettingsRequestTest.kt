@@ -42,8 +42,24 @@ class SettingsRequestTest {
 
     @Test
     fun anEmptyBodyOrNullsChangeNothingAndAreRejected() {
-        assertBad("Send at least one of 'player' or 'lowPower'") { parse("{}") }
-        assertBad("Send at least one of 'player' or 'lowPower'") { parse("{\"player\":null,\"lowPower\":null}") }
+        assertBad("Send at least one of 'player', 'lowPower' or 'tourInterval'") { parse("{}") }
+        assertBad("Send at least one of 'player', 'lowPower' or 'tourInterval'") { parse("{\"player\":null,\"lowPower\":null}") }
+    }
+
+    @Test
+    fun tourIntervalAloneIsAccepted() {
+        val change = parse("{\"tourInterval\":30}")
+        assertNull(change.player)
+        assertNull(change.lowPower)
+        assertEquals(30, change.tourInterval)
+    }
+
+    @Test
+    fun tourIntervalOutsideTheRangeOrNotWholeNamesTheField() {
+        assertBad("Field 'tourInterval' must be between 5 and 3600") { parse("{\"tourInterval\":4}") }
+        assertBad("Field 'tourInterval' must be between 5 and 3600") { parse("{\"tourInterval\":3601}") }
+        assertBad("Field 'tourInterval' must be a whole number") { parse("{\"tourInterval\":1.5}") }
+        assertBad("Field 'tourInterval' must be a whole number") { parse("{\"tourInterval\":true}") }
     }
 
     @Test

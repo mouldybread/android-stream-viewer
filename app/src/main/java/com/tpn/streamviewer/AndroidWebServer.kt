@@ -3,6 +3,12 @@ package com.tpn.streamviewer
 import android.content.Context
 import android.util.Log
 import com.tpn.streamviewer.data.CameraRepository
+import com.tpn.streamviewer.esphome.EsphomeAdmin
+import com.tpn.streamviewer.esphome.EsphomeIdentityStore
+import com.tpn.streamviewer.esphome.EsphomeKeyStore
+import com.tpn.streamviewer.esphome.EsphomeRuntime
+import com.tpn.streamviewer.esphome.EsphomeSettings
+import com.tpn.streamviewer.esphome.entities.HomeBackend
 import com.tpn.streamviewer.net.DeviceAddresses
 import com.tpn.streamviewer.player.PlaybackMetrics
 import com.tpn.streamviewer.security.AccessControl
@@ -21,6 +27,8 @@ import com.tpn.streamviewer.server.BoundedAsyncRunner
 import com.tpn.streamviewer.server.BurnInHandlers
 import com.tpn.streamviewer.server.CameraHandlers
 import com.tpn.streamviewer.server.DiscoveryHandlers
+import com.tpn.streamviewer.server.EsphomeHandlers
+import com.tpn.streamviewer.server.HomeControls
 import com.tpn.streamviewer.server.LogBuffer
 import com.tpn.streamviewer.server.Responses
 import com.tpn.streamviewer.server.ServerState
@@ -55,7 +63,8 @@ class AndroidWebServer(
     private val logs = LogBuffer(tag)
     private val state = ServerState(context)
 
-    private val access = AccessControl(PrefsSecretStore(context))
+    private val secrets = PrefsSecretStore(context)
+    private val access = AccessControl(secrets)
     private val limiter = RateLimiter()
     private val guard = RequestGuard(access, limiter, port, { DeviceAddresses.get() })
     private val urlPolicy = UrlPolicy({ state.go2rtcServerUrl })
@@ -69,6 +78,21 @@ class AndroidWebServer(
     private val settingsHandlers = SettingsHandlers(state, logs)
     private val assetServer = AssetServer(context, logs)
     private val streamPage = StreamPage(context, logs)
+
+    /** What the ESPHome API reads and does (#42). It shares the state and the callbacks of the routes. */
+    private val homeControls = HomeControls(state, logs, cameras, onStreamConfig, onTourStart, onTourStop, onStop)
+
+    /** The Home Assistant (ESPHome) box of the page: the switch, the key and the client count (#42, CP8). */
+    private val esphomeHandlers = EsphomeHandlers(
+        EsphomeAdmin(
+            settings = EsphomeSettings(secrets),
+            keys = EsphomeKeyStore(secrets),
+            identity = { EsphomeIdentityStore(secrets).identity() },
+            link = { EsphomeRuntime.link },
+            settingsChanged = { EsphomeRuntime.onSettingsChanged?.invoke() }
+        ),
+        logs
+    )
 
     @Volatile
     private var lastRefusalLog = 0L
@@ -99,6 +123,9 @@ class AndroidWebServer(
     }
 
     fun getSavedGo2rtcUrl(): String = state.go2rtcServerUrl
+
+    /** The controls the ESPHome API uses. They act on the same state and callbacks as the routes. */
+    fun homeBackend(): HomeBackend = homeControls
 
     fun updatePlaybackState(streamName: String?, protocol: String?, serverUrl: String? = null) {
         state.currentStreamName = streamName
@@ -194,6 +221,11 @@ class AndroidWebServer(
             "GET /api/logs" -> handleGetLogs()
             "GET /api/burn-in/status" -> burnInHandlers.handleGetBurnInStatus()
             "POST /api/burn-in/toggle" -> burnInHandlers.handleToggleBurnIn(session)
+
+            "GET /api/esphome/status" -> esphomeHandlers.handleGetStatus()
+            "POST /api/esphome/settings" -> esphomeHandlers.handleSetSettings(session)
+            "GET /api/esphome/key" -> esphomeHandlers.handleGetKey()
+            "POST /api/esphome/regenerate-key" -> esphomeHandlers.handleRegenerateKey()
 
             else -> Responses.error(Response.Status.NOT_FOUND, "Not found")
         }

@@ -248,6 +248,8 @@
         if (document.activeElement !== select && typeof status.player === 'string') select.value = status.player;
         var lowPower = byId('low-power-toggle');
         if (document.activeElement !== lowPower && typeof status.lowPower === 'boolean') lowPower.checked = status.lowPower;
+        var tourInterval = byId('tour-duration');
+        if (document.activeElement !== tourInterval && typeof status.tourInterval === 'number') tourInterval.value = status.tourInterval;
 
         var inUse = status.playback && status.playback.player;
         byId('player-note').textContent = inUse && status.player && inUse !== status.player
@@ -586,6 +588,28 @@
     function saveSettings(partial) {
         actions.saveSettings(partial);
     }
+
+    // The tour interval is saved on the device when the field changes, so the page, the API and
+    // Home Assistant all use the same value.
+    function saveTourInterval() {
+        var seconds = parseInt(byId('tour-duration').value, 10);
+        if (!(seconds >= 5 && seconds <= 3600)) {
+            report('\u2717 The tour interval must be a whole number from 5 to 3600 seconds', 'error');
+            return;
+        }
+        api('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tourInterval: seconds })
+        }).then(function (response) {
+            if (!response.ok) throw new Error('Saving the tour interval failed');
+            report('\u2713 Tour interval saved: ' + seconds + ' s', 'success');
+        }).catch(function (error) {
+            if (!error.unauthorized) report('\u2717 ' + error.message, 'error');
+        });
+    }
+
+    byId('tour-duration').addEventListener('change', saveTourInterval);
 
     // ---- Logs: polled only while shown, not paused and the tab is visible ----
 
