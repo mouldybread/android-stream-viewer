@@ -115,10 +115,24 @@ The sensor row (16) is listed only because the plan has no numeric sensor; it is
 
 Not used: ids 3 and 4 (reserved, password login), 124 and 125 (the messages that set a Noise key from the client; the key is only set in the app), and every other id in the table.
 
+## Base messages (built in CP1)
+
+CP1 has the codecs for the messages below and nothing else; the entity, command and service messages are added in CP3 and CP4, when their fields are read. Field numbers and limits (in bytes) are from `api.proto` at the pinned commit.
+
+| Message | Fields |
+|---|---|
+| HelloRequest | 1 `client_info` string; 2 `api_version_major` uint32; 3 `api_version_minor` uint32; 4 `outgoing_connection_target` bool (read and ignored) |
+| HelloResponse | 1 `api_version_major`; 2 `api_version_minor`; 3 `server_info` string, at most 32; 4 `name` string, at most 31; 5 `keepalive_interval` uint32, only when not 60 |
+| DisconnectRequest | 1 `reason` (0 unspecified, 1 provisioning closed) |
+| DeviceInfoResponse, fields sent | 2 `name` (31); 3 `mac_address` (17); 4 `esphome_version` (32); 5 `compilation_time` (25); 6 `model` (127); 12 `manufacturer` (20); 13 `friendly_name` (120); 19 `api_encryption_supported` bool |
+| DisconnectResponse, PingRequest, PingResponse, DeviceInfoRequest, ListEntitiesRequest, ListEntitiesDoneResponse, SubscribeStatesRequest, DeviceCapabilitiesRequest | no fields |
+| DeviceCapabilitiesResponse | every field is optional and none is sent |
+
+The codecs follow these rules: a zero number, a false flag and an empty string are not written (proto3); every string and byte field has a limit; text must be valid UTF-8; unknown fields are skipped; groups, a number over ten bytes, a 32-bit number that does not fit, and a field cut short are refused; a plaintext frame is limited to 64 KiB. `DeviceInfoResponse` refuses a MAC address that is not like `AA:BB:CC:DD:EE:FF`.
+
 ## Facts that shape the code
 
-- `HelloResponse`: `api_version_major` = 1 and `api_version_minor` = 20, `server_info` at most 32 bytes, `name` at most 31 bytes. `keepalive_interval` is optional; the ESPHome device pings after the idle time and drops a client that has not answered within the smaller of 1.5 times the interval and 300 s.
-- `DeviceInfoResponse`: `name` at most 31 bytes, `mac_address` at most 17 bytes in the form `AC:BC:32:89:0E:A9`, `esphome_version` at most 32 bytes, `friendly_name` at most 120, `model` at most 127, `manufacturer` at most 20. `api_encryption_supported` (field 19) says the device can take an encryption key. `uses_password` is deprecated and is left false.
+- `keepalive_interval`: the ESPHome device pings after the idle time and drops a client that has not answered within the smaller of 1.5 times the interval and 300 s.
 - Entity messages carry `key` (a `fixed32`) and `name`. A key is unique only within its platform and device. The `object_id` field is deprecated, so the entity name and key do the work.
 - A client at API 1.15 or newer asks `DeviceCapabilitiesRequest` and reads the feature flags from the answer instead of from `DeviceInfoResponse`. CP2 answers with an empty `DeviceCapabilitiesResponse`, meaning no optional feature.
 - If anything fails in the first two steps (hello and its answer), both sides close the connection at once and no disconnect message is sent.
@@ -126,7 +140,11 @@ Not used: ids 3 and 4 (reserved, password login), 124 and 125 (the messages that
 
 ## Still to read
 
-The field list of each entity and base message is read in the checkpoint that builds it (base messages in CP1, entity messages in CP3, services in CP4, the Noise server behaviour in CP6). Each of them records what it read here.
+- CP3: the field list of each entity message in the table (binary sensor, switch, text sensor, number, select, button) and of its state and command messages.
+- CP4: the field lists of `ListEntitiesServicesResponse`, `ExecuteServiceRequest` and `ExecuteServiceResponse`.
+- CP6: what the server sends after a wrong Noise key.
+
+Each checkpoint records what it read in this note.
 
 ## Threat model
 
