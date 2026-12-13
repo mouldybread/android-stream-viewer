@@ -58,9 +58,9 @@ class MessagesTest {
     }
 
     @Test
-    fun `the reported API version is the pinned one`() {
+    fun `the reported API version is the one ESPHome 2026 11 reports`() {
         assertEquals(1, ApiVersion.MAJOR)
-        assertEquals(20, ApiVersion.MINOR)
+        assertEquals(19, ApiVersion.MINOR)
     }
 
     @Test
@@ -91,11 +91,11 @@ class MessagesTest {
     @Test
     fun `a hello response has no keepalive field unless one is set`() {
         assertArrayEquals(
-            bytes(0x08, 0x01, 0x10, 0x14, 0x1A, 0x01, 0x73, 0x22, 0x02, 0x73, 0x76),
+            bytes(0x08, 0x01, 0x10, 0x13, 0x1A, 0x01, 0x73, 0x22, 0x02, 0x73, 0x76),
             HelloResponse(name = "sv", serverInfo = "s").encode()
         )
         assertArrayEquals(
-            bytes(0x08, 0x01, 0x10, 0x14, 0x1A, 0x01, 0x73, 0x22, 0x02, 0x73, 0x76, 0x28, 0x1E),
+            bytes(0x08, 0x01, 0x10, 0x13, 0x1A, 0x01, 0x73, 0x22, 0x02, 0x73, 0x76, 0x28, 0x1E),
             HelloResponse(name = "sv", serverInfo = "s", keepaliveInterval = 30).encode()
         )
     }

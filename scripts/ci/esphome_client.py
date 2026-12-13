@@ -7,7 +7,11 @@ It connects over plaintext the way Home Assistant does (with the expected name a
 checked), reads the API version, the device info and the entity list, and disconnects. Exit code 0
 means everything matched; any other result is a failure, with the reason on stderr.
 
-The client version is pinned in .github/workflows/pr.yml and in docs/design/esphome.md.
+The client version is pinned in .github/workflows/pr.yml and in docs/design/esphome.md. The calls
+used here were read in aioesphomeapi v46.34.0 (README: APIClient(..., noise_psk=...),
+connect(login=True), api_version, device_info(); model.py: APIVersion(major, minor) and the
+DeviceInfo fields) and on its main branch (list_entities_services() returns a tuple of entities
+and services).
 """
 
 import asyncio
@@ -16,7 +20,8 @@ import sys
 
 from aioesphomeapi import APIClient
 
-EXPECTED_API_VERSION = (1, 20)
+# What ESPHome 2026.11.x reports: the move to 1.20 came after the 2026.11 beta (see the design note).
+EXPECTED_API_VERSION = (1, 19)
 EXPECTED_ESPHOME_VERSION = "2026.11.3"
 
 
@@ -34,7 +39,7 @@ async def run(port: int, name: str, mac: str) -> None:
         expected_name=name,
         expected_mac=mac.replace(":", "").lower(),
     )
-    # Older clients take login=True to authenticate; newer ones may not have the argument.
+    # The README at v46.34.0 calls connect(login=True). A later client may drop the argument.
     if "login" in inspect.signature(client.connect).parameters:
         await client.connect(login=True)
     else:
