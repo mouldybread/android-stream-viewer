@@ -3,6 +3,7 @@ package com.tpn.streamviewer
 import android.content.Context
 import android.util.Log
 import com.tpn.streamviewer.data.CameraRepository
+import com.tpn.streamviewer.esphome.entities.HomeBackend
 import com.tpn.streamviewer.net.DeviceAddresses
 import com.tpn.streamviewer.player.PlaybackMetrics
 import com.tpn.streamviewer.security.AccessControl
@@ -21,6 +22,7 @@ import com.tpn.streamviewer.server.BoundedAsyncRunner
 import com.tpn.streamviewer.server.BurnInHandlers
 import com.tpn.streamviewer.server.CameraHandlers
 import com.tpn.streamviewer.server.DiscoveryHandlers
+import com.tpn.streamviewer.server.HomeControls
 import com.tpn.streamviewer.server.LogBuffer
 import com.tpn.streamviewer.server.Responses
 import com.tpn.streamviewer.server.ServerState
@@ -70,6 +72,9 @@ class AndroidWebServer(
     private val assetServer = AssetServer(context, logs)
     private val streamPage = StreamPage(context, logs)
 
+    /** What the ESPHome API reads and does (#42). It shares the state and the callbacks of the routes. */
+    private val homeControls = HomeControls(state, logs, cameras, onTourStart, onTourStop, onStop)
+
     @Volatile
     private var lastRefusalLog = 0L
 
@@ -99,6 +104,9 @@ class AndroidWebServer(
     }
 
     fun getSavedGo2rtcUrl(): String = state.go2rtcServerUrl
+
+    /** The controls the ESPHome API uses. They act on the same state and callbacks as the routes. */
+    fun homeBackend(): HomeBackend = homeControls
 
     fun updatePlaybackState(streamName: String?, protocol: String?, serverUrl: String? = null) {
         state.currentStreamName = streamName

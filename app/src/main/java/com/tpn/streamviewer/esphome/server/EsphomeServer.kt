@@ -1,12 +1,17 @@
 package com.tpn.streamviewer.esphome.server
 
 import com.tpn.streamviewer.esphome.DeviceIdentity
+import com.tpn.streamviewer.esphome.entities.Entity
+import com.tpn.streamviewer.esphome.entities.HomeBackend
+import com.tpn.streamviewer.esphome.entities.HomeEntities
 import com.tpn.streamviewer.esphome.protocol.DeviceCapabilitiesRequest
 import com.tpn.streamviewer.esphome.protocol.DeviceCapabilitiesResponse
 import com.tpn.streamviewer.esphome.protocol.DeviceInfoRequest
 import com.tpn.streamviewer.esphome.protocol.DeviceInfoResponse
 import com.tpn.streamviewer.esphome.protocol.DisconnectRequest
 import com.tpn.streamviewer.esphome.protocol.DisconnectResponse
+import com.tpn.streamviewer.esphome.protocol.EntityCommand
+import com.tpn.streamviewer.esphome.protocol.EntityCommandDecoder
 import com.tpn.streamviewer.esphome.protocol.HelloRequest
 import com.tpn.streamviewer.esphome.protocol.HelloResponse
 import com.tpn.streamviewer.esphome.protocol.ListEntitiesDoneResponse
@@ -18,6 +23,8 @@ import com.tpn.streamviewer.esphome.protocol.PingResponse
 import com.tpn.streamviewer.esphome.protocol.PlainFrameReader
 import com.tpn.streamviewer.esphome.protocol.PlainFrames
 import com.tpn.streamviewer.esphome.protocol.ProtocolException
+import com.tpn.streamviewer.esphome.protocol.SubscribeStatesRequest
+import com.tpn.streamviewer.esphome.protocol.UnknownMessage
 import com.tpn.streamviewer.supervisor.ManagedServer
 import java.io.Closeable
 import java.io.IOException
@@ -29,17 +36,23 @@ import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The plaintext ESPHome native API server (CP2 of #42). It has no Android types.
+ * The plaintext ESPHome native API server (CP2 and CP3 of #42). It has no Android types.
  *
  * A client must open with a hello. After that it can ask for the device info and the capabilities,
- * ping, ask for the entity list (empty until CP3) and subscribe to states, and it can disconnect.
- * Anything else it sends, with an id this server does not know, is ignored, as ESPHome does.
+ * ping, list the entities, subscribe to states, command an entity, and disconnect. Anything else
+ * it sends, with an id this server does not know, is ignored, as ESPHome does.
+ *
+ * With a [HomeBackend] the server lists the entities of [HomeEntities]. A client that has
+ * subscribed gets every state at once, then only the states that changed, checked every
+ * [Limits.pushIntervalMs] and right after one of its own commands. Without a backend the entity
+ * list is empty.
  *
  * A client is closed, without telling it why, when it: sends anything but a hello first, sends a
- * second hello, sends a frame that is not valid or too large, goes silent for longer than the
- * limits allow, or arrives when [Limits.maxClients] are already connected. The timeouts are per
- * read, so a client that sends one byte at a time can hold a slot; with a few slots and a local
- * network that is accepted.
+ * second hello, sends a frame that is not valid or too large, sends a command whose payload is
+ * not valid, goes silent for longer than the limits allow, or arrives when [Limits.maxClients] are
+ * already connected. The timeouts are per read, so a client that sends one byte at a time can
+ * hold a slot; with a few slots and a local network that is accepted. A command for a key that
+ * is not in the client's entity list, or that the entity refuses, is ignored.
  *
  * It is a [ManagedServer], so the service restarts it with the supervisor that restarts the web
  * server: [isAlive] turns false if the listener dies, and [start] throws when the port is busy.
@@ -48,6 +61,7 @@ class EsphomeServer private constructor(
     private val serverSocket: ServerSocket,
     private val identity: DeviceIdentity,
     private val limits: Limits,
+    private val backend: HomeBackend?,
     private val log: (String) -> Unit
 ) : ManagedServer {
 
@@ -56,23 +70,40 @@ class EsphomeServer private constructor(
         /** Time allowed for each read until the hello has arrived. */
         val handshakeTimeoutMs: Int = 30_000,
         /** Time a client may be silent after the hello. Home Assistant pings every 20 seconds. */
-        val idleTimeoutMs: Int = 120_000
+        val idleTimeoutMs: Int = 120_000,
+        /** How often the states of subscribed clients are checked for changes. */
+        val pushIntervalMs: Long = 1_000L
     )
+
+    /** What the server remembers about one connected client. */
+    private class Session(val socket: Socket, val out: OutputStream) {
+        @Volatile
+        var subscribed = false
+
+        /** The entities as this client last listed them. Guarded by the session. */
+        var entities: List<Entity> = emptyList()
+
+        /** The last state message sent for each key. Guarded by the session. */
+        val lastSent = HashMap<Int, ByteArray>()
+    }
 
     val port: Int get() = serverSocket.localPort
 
     private val clients: MutableSet<Socket> = ConcurrentHashMap.newKeySet()
+    private val sessions = ConcurrentHashMap<Socket, Session>()
 
     @Volatile
     private var stopped = false
 
     private val acceptThread = Thread({ acceptLoop() }, "esphome-accept").apply { isDaemon = true }
+    private val publishThread = Thread({ publishLoop() }, "esphome-publish").apply { isDaemon = true }
 
     override val isAlive: Boolean
         get() = !stopped && !serverSocket.isClosed && acceptThread.isAlive
 
     override fun stop() {
         stopped = true
+        publishThread.interrupt()
         closeQuietly(serverSocket)
         for (socket in clients.toList()) closeQuietly(socket)
         try {
@@ -106,12 +137,36 @@ class EsphomeServer private constructor(
         }
     }
 
+    /** Checks the states of every subscribed client and sends what changed. */
+    private fun publishLoop() {
+        while (!stopped) {
+            try {
+                Thread.sleep(limits.pushIntervalMs)
+            } catch (e: InterruptedException) {
+                return
+            }
+            if (backend == null) continue
+            for (session in sessions.values) {
+                if (!session.subscribed) continue
+                try {
+                    pushStates(session, force = false)
+                } catch (e: IOException) {
+                    closeQuietly(session.socket)
+                } catch (e: RuntimeException) {
+                    log("A state push failed: ${e.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
     private fun serve(socket: Socket) {
         try {
             socket.tcpNoDelay = true
             socket.soTimeout = limits.handshakeTimeoutMs
             val input = PlainFrameReader(socket.getInputStream())
             val out = socket.getOutputStream()
+            val session = Session(socket, out)
+            sessions[socket] = session
             val info = DeviceInfoResponse(
                 name = identity.name,
                 macAddress = identity.macAddress,
@@ -123,7 +178,12 @@ class EsphomeServer private constructor(
             var ready = false
             while (true) {
                 val frame = input.read() ?: break
-                val message = MessageDecoder.decode(frame.type, frame.payload)
+                val decoded = MessageDecoder.decode(frame.type, frame.payload)
+                val message = if (decoded is UnknownMessage) {
+                    EntityCommandDecoder.decode(frame.type, frame.payload) ?: decoded
+                } else {
+                    decoded
+                }
                 if (!ready) {
                     if (message !is HelloRequest) {
                         log("A client was closed: it did not start with a hello")
@@ -134,7 +194,7 @@ class EsphomeServer private constructor(
                     socket.soTimeout = limits.idleTimeoutMs
                     continue
                 }
-                if (!handle(message, out, info)) break
+                if (!handle(message, session, info)) break
             }
         } catch (e: ProtocolException) {
             log("A client was closed: it sent data that is not valid")
@@ -145,29 +205,82 @@ class EsphomeServer private constructor(
         } catch (e: RuntimeException) {
             log("A client was closed after an error: ${e.javaClass.simpleName}")
         } finally {
+            sessions.remove(socket)
             clients.remove(socket)
             closeQuietly(socket)
         }
     }
 
     /** Answers one message. Returns false when the connection should end. */
-    private fun handle(message: Message, out: OutputStream, info: DeviceInfoResponse): Boolean {
+    private fun handle(message: Message, session: Session, info: DeviceInfoResponse): Boolean {
+        val out = session.out
         when (message) {
             is HelloRequest -> return false
             is PingRequest -> send(out, PingResponse)
             is DeviceInfoRequest -> send(out, info)
             is DeviceCapabilitiesRequest -> send(out, DeviceCapabilitiesResponse)
-            is ListEntitiesRequest -> send(out, ListEntitiesDoneResponse)
+            is ListEntitiesRequest -> listEntities(session)
+            is SubscribeStatesRequest -> subscribe(session)
+            is EntityCommand -> runCommand(session, message)
             is DisconnectRequest -> {
                 send(out, DisconnectResponse)
                 return false
             }
             is DisconnectResponse -> return false
             else -> {
-                // A ping answer, a subscription to states, or an id this server does not know.
+                // A ping answer, or an id this server does not know.
             }
         }
         return true
+    }
+
+    private fun buildEntities(): List<Entity> = backend?.let { HomeEntities.build(it) } ?: emptyList()
+
+    private fun listEntities(session: Session) {
+        val entities = buildEntities()
+        synchronized(session) {
+            session.entities = entities
+            session.lastSent.clear()
+        }
+        for (entity in entities) send(session.out, entity.info())
+        send(session.out, ListEntitiesDoneResponse)
+    }
+
+    private fun subscribe(session: Session) {
+        synchronized(session) {
+            if (session.entities.isEmpty()) session.entities = buildEntities()
+            session.lastSent.clear()
+            session.subscribed = true
+        }
+        pushStates(session, force = true)
+    }
+
+    /** Sends the state of every entity that has one: all of them when [force], else those that changed. */
+    private fun pushStates(session: Session, force: Boolean) {
+        val home = backend ?: return
+        synchronized(session) {
+            if (!session.subscribed) return
+            val state = home.readState()
+            for (entity in session.entities) {
+                val message = entity.state(state) ?: continue
+                val payload = message.encode()
+                val previous = session.lastSent[entity.key]
+                if (!force && previous != null && previous.contentEquals(payload)) continue
+                session.lastSent[entity.key] = payload
+                send(session.out, message)
+            }
+        }
+    }
+
+    private fun runCommand(session: Session, command: EntityCommand) {
+        val home = backend ?: return
+        val entity = synchronized(session) { session.entities.firstOrNull { it.key == command.key } } ?: return
+        try {
+            entity.command(command, home.readState())
+        } catch (e: RuntimeException) {
+            log("A command failed: ${e.javaClass.simpleName}")
+        }
+        pushStates(session, force = false)
     }
 
     private fun send(out: OutputStream, message: Message) {
@@ -188,13 +301,23 @@ class EsphomeServer private constructor(
 
     companion object {
         /**
-         * Binds the port and starts accepting. Port 0 picks a free port (see [port]). Throws an
-         * IOException when the port is busy, which the supervisor treats as a failed start.
+         * Binds the port and starts accepting, with no entities. Port 0 picks a free port (see
+         * [port]). Throws an IOException when the port is busy, which the supervisor treats as a
+         * failed start.
          */
         fun start(
             identity: DeviceIdentity,
             port: Int,
             limits: Limits = Limits(),
+            log: (String) -> Unit = {}
+        ): EsphomeServer = start(identity, port, limits, null, log)
+
+        /** The same, listing the entities of [backend] when it is not null. */
+        fun start(
+            identity: DeviceIdentity,
+            port: Int,
+            limits: Limits,
+            backend: HomeBackend?,
             log: (String) -> Unit = {}
         ): EsphomeServer {
             val socket = ServerSocket()
@@ -205,8 +328,9 @@ class EsphomeServer private constructor(
                 socket.close()
                 throw e
             }
-            val server = EsphomeServer(socket, identity, limits, log)
+            val server = EsphomeServer(socket, identity, limits, backend, log)
             server.acceptThread.start()
+            server.publishThread.start()
             return server
         }
     }
