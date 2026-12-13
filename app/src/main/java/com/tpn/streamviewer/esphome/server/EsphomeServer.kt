@@ -76,8 +76,8 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * A client is closed, without telling it why (except as above), when it: sends anything but a hello
  * first, sends a second hello, sends a frame that is not valid or too large, sends a command or
- * service call whose payload is not valid, fails to decrypt a frame, goes silent for longer than the
- * limits allow, has a list that is out of date, or arrives when [Limits.maxClients] are already
+ * service call whose payload is not valid, fails to decrypt a frame, goes silent for longer than
+ * the limits allow, has a list that is out of date, or arrives when [Limits.maxClients] are already
  * connected. The timeouts are per read, so a client that sends one byte at a time can hold a slot;
  * with a few slots and a local network that is accepted. A command for a key that is not in the
  * client's entity list, or that the entity refuses, is ignored, and so is a service call for a key
@@ -151,7 +151,7 @@ class EsphomeServer private constructor(
         stopped = true
         publishThread.interrupt()
         closeQuietly(serverSocket)
-        for (socket in clients.toList()) closeQuietly(socket)
+        for (socket in clientsSnapshot()) closeQuietly(socket)
         try {
             acceptThread.join(1000)
         } catch (e: InterruptedException) {
@@ -161,8 +161,16 @@ class EsphomeServer private constructor(
 
     /** Closes every connected client and keeps listening. Used when the key changes. */
     fun disconnectClients() {
-        for (socket in clients.toList()) closeQuietly(socket)
+        for (socket in clientsSnapshot()) closeQuietly(socket)
     }
+
+    /**
+     * A copy of the connected clients. Not `clients.toList()`: for a collection of one, Kotlin reads
+     * the size and then the first element, and a client thread that removes its socket in between
+     * makes that throw NoSuchElementException. `ArrayList(clients)` copies with toArray(), which is
+     * safe while the set changes.
+     */
+    private fun clientsSnapshot(): List<Socket> = ArrayList(clients)
 
     private fun acceptLoop() {
         while (!stopped) {
