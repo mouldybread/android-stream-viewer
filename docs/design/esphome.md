@@ -24,6 +24,7 @@ The app speaks the ESPHome native API and advertises itself over mDNS, so Home A
 - A Show camera select and a Tour switch for each saved camera.
 - Two user-defined services: `play_stream` and `start_tour`.
 - Discovery through mDNS.
+- A box on the control page and four routes to turn the feature on or off and to show, copy or regenerate the key.
 
 ## What is not supported
 
@@ -250,7 +251,7 @@ Read on 13 December 2026 from the 2026.11.3 tag: `api_frame_helper_noise.h` and 
 - The responder checks the order of its steps (read, write, split), wipes the pre-shared key after use and the ephemeral key after the split, refuses a key that is not 32 bytes or is all zeros, and refuses a key agreement that gives the all-zero point (a low-order point from the client).
 - Each direction has its own key and a 64-bit counter, as the nonce (four zero bytes, then the counter little-endian). A frame that does not decrypt, replayed, reordered or altered, closes the connection.
 - X25519 is the TweetNaCl routine in Kotlin with a masked swap, tested with the RFC 7748 vectors (both of section 5.2, the 1 and 1000 iterations, and the key agreement of section 6.1). Java gives no hard guarantee of constant time.
-- The key is 32 random bytes from `SecureRandom`, base64 in the private preferences (`esphome_noise_key`). `keyBase64()` is for the page of CP8.
+- The key is 32 random bytes from `SecureRandom`, base64 in the private preferences (`esphome_noise_key`). `keyBase64()` is what the key routes of CP8 return.
 
 **Tests.**
 
@@ -339,3 +340,29 @@ Each checkpoint records what it read in this note.
 ## Checkpoints
 
 See #42: CP0 design and switch, CP1 protocol core, CP2 server and identity, CP3 entities and state, CP4 services, CP5 cameras, CP6 encryption, CP7 discovery, CP8 page and API, CP9 end to end and docs.
+
+## Page and routes (built in CP8)
+
+Four routes under `/api/esphome/`. They need the access code like every route except health and login. `API.md` lists the fields and status codes.
+
+- `GET /api/esphome/status`: whether the feature is on, the device name, the port and the number of connected clients. It never includes the key.
+- `POST /api/esphome/settings`: turns the feature on or off. The service starts or stops the ESPHome server and the mDNS record at once, as it does for the stored setting.
+- `GET /api/esphome/key`: returns the key. #42 did not list this route. It is there so that Show and Copy can fetch the key only when the user asks, and the status answer never has to carry it.
+- `POST /api/esphome/regenerate-key`: calls `EsphomeKeyStore.regenerate()`, then `EsphomeServer.disconnectClients()`, so every connected client must connect again with the new key.
+
+The key is not logged and is not put in an error message. The routes share one store lock with the rest of the backend, so a regenerate cannot overlap another change.
+
+**The page.** A Home Assistant (ESPHome) box in `index.html` has the switch, the device name, the port, the client count, Show, Copy and Regenerate. The logic is in `esphome.js`.
+
+- The key is fetched only when needed and held in memory. Hide, a hidden tab, `pagehide` and 60 seconds each clear it.
+- Copy works without showing the key.
+- Regenerate needs two presses within 3 seconds.
+- Nothing goes into browser storage.
+
+**Tests.** Kotlin tests cover the request, the admin object and the route table. `esphome.test.js` covers the controller (the switch, a status answer without a key, show and hide with the 60 second timer, copy without showing, two-press regenerate, secrets cleared on a hidden tab, sign-out, busy) and the page (the ids exist, no storage, the key field is hidden and empty). `ui.test.js` checks the order of the scripts.
+
+**Not verified.**
+
+- What Home Assistant shows after a regenerate, and how the user gives it the new key (CP9 checklist, section 6).
+- The page on a real device. The JavaScript tests run in Node, and the routes are first exercised by the emulator tests of the PR into `main`.
+- The key crosses the network over plain HTTP on port 9090, like the access code, and anyone who can read that traffic can read it. The page says so in the user guide (`docs/esphome.md`).
