@@ -19,6 +19,7 @@ import com.tpn.streamviewer.R
 import com.tpn.streamviewer.data.CameraStore
 import com.tpn.streamviewer.esphome.EsphomeIdentityStore
 import com.tpn.streamviewer.esphome.EsphomeSettings
+import com.tpn.streamviewer.esphome.LiveHomeBackend
 import com.tpn.streamviewer.esphome.server.EsphomeServer
 import com.tpn.streamviewer.net.LocalAddress
 import com.tpn.streamviewer.security.PrefsSecretStore
@@ -34,7 +35,9 @@ import fi.iki.elonen.NanoHTTPD
  * [ServiceWatchdog] starts the service again when the system stopped it after a process kill.
  *
  * A second [ServerSupervisor] runs the ESPHome API server (#42) the same way. It is switched by
- * [EsphomeSettings.enabled], which is off by default, so by default it starts nothing.
+ * [EsphomeSettings.enabled], which is off by default, so by default it starts nothing. The
+ * ESPHome server reads and controls the app through the web server's controls, found through
+ * [ServerHolder.server] each time, so either server can restart without the other.
  */
 class StreamViewerService : Service() {
     private val tag = "StreamViewerService"
@@ -144,10 +147,11 @@ class StreamViewerService : Service() {
 
     private fun startEsphomeServer(secrets: PrefsSecretStore): ManagedServer =
         EsphomeServer.start(
-            identity = EsphomeIdentityStore(secrets).identity(),
-            port = EsphomeSettings.PORT,
-            log = { Log.i("EsphomeServer", it) }
-        )
+            EsphomeIdentityStore(secrets).identity(),
+            EsphomeSettings.PORT,
+            EsphomeServer.Limits(),
+            LiveHomeBackend { ServerHolder.server?.homeBackend() }
+        ) { Log.i("EsphomeServer", it) }
 
     private fun promoteToForeground() {
         val notification = buildNotification()
