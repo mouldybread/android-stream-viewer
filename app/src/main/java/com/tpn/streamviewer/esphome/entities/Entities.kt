@@ -57,9 +57,10 @@ data class HomeState(
 )
 
 /**
- * What the entities read and do. The Android implementation uses the same code as the HTTP routes
- * (the 202 rule applies: a command that needs the screen is kept until it opens). Every function
- * may be called from any thread, and [readState] is called about once a second per client.
+ * What the entities and services read and do. The Android implementation uses the same code as the
+ * HTTP routes (the 202 rule applies: a command that needs the screen is kept until it opens).
+ * Every function may be called from any thread, and [readState] is called about once a second per
+ * client.
  */
 interface HomeBackend {
     fun readState(): HomeState
@@ -80,6 +81,12 @@ interface HomeBackend {
 
     /** Null clears the default stream. */
     fun setDefaultStream(name: String?)
+
+    /**
+     * Plays a saved camera, as POST /api/config does (CP4). A name that is not a saved camera, or a
+     * protocol that is not valid, is refused. The default does nothing, for a backend with no screen.
+     */
+    fun playStream(name: String, protocol: String) {}
 }
 
 /** One entity: how it is listed, what state it reports, and which command it accepts. */
