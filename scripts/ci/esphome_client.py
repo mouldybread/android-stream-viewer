@@ -7,7 +7,7 @@ Without a mode it connects over plaintext the way Home Assistant does (with the 
 MAC address checked), reads the API version, the device info and the entity list (which must be
 empty: the server has no backend), and disconnects.
 
-With "home" the server has a backend with a known state. The script also checks that the 13 entities
+With "home" the server has a backend with a known state. The script also checks that the 11 entities
 and the 2 services (play_stream and start_tour, with their argument names) are listed, subscribes to
 the states and waits for the 10 that exist, checks the values the client decodes, sends a switch
 command and a button command, and waits for the new switch state. The test that starts the script
@@ -59,15 +59,13 @@ EXPECTED_ESPHOME_VERSION = "2026.11.3"
 
 EXPECTED_ENTITY_NAMES = [
     "Stop",
-    "Stop tour",
-    "Start tour",
+    "Tour",
     "Burn-in protection",
     "Low-power mode",
     "Player",
     "Tour interval",
     "Playing now",
     "Playing",
-    "Tour active",
     "Screen open",
     "Protocol",
     "Default stream",
@@ -77,7 +75,7 @@ EXPECTED_SERVICES = {
     "play_stream": ["stream_name", "protocol"],
     "start_tour": ["duration"],
 }
-STATE_COUNT = 10  # the three buttons have no state
+STATE_COUNT = 10  # the Stop button has no state
 CAMERA_STATE_COUNT = 3  # the Show camera select and the two Tour switches
 
 WRONG_KEY_ERROR = "InvalidEncryptionKeyAPIError"
@@ -133,7 +131,7 @@ async def check_home(client: APIClient, entities, cameras: bool) -> None:
 
     # The server was given: playing HALL, player media3, burn-in on, low power off, interval 10.
     check(state_of("Playing") is True, f"Playing is {state_of('Playing')!r}")
-    check(state_of("Tour active") is False, f"Tour active is {state_of('Tour active')!r}")
+    check(state_of("Tour") is False, f"Tour is {state_of('Tour')!r}")
     check(state_of("Playing now") == "HALL", f"Playing now is {state_of('Playing now')!r}")
     check(state_of("Player") == "media3", f"Player is {state_of('Player')!r}")
     check(state_of("Burn-in protection") is True, "Burn-in protection is not on")

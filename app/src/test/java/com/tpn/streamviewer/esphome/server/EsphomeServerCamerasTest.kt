@@ -126,15 +126,15 @@ class EsphomeServerCamerasTest {
     private fun key(id: String) = EntityKeys.forObjectId(id)
 
     @Test
-    fun `the list has the camera entities after the thirteen, and the services after them`() {
+    fun `the list has the camera entities after the eleven, and the services after them`() {
         val (_, frames) = listed(server())
-        assertEquals(19, frames.size)
+        assertEquals(17, frames.size)
         val counts = frames.dropLast(1).groupingBy { it.type }.eachCount()
-        assertEquals(mapOf(61 to 3, 17 to 4, 52 to 3, 49 to 1, 18 to 2, 12 to 3, 41 to 2), counts)
-        assertEquals(key("show_camera"), fieldsOf(frames[13].payload)[2])
-        assertEquals(key("camera_id1"), fieldsOf(frames[14].payload)[2])
-        assertEquals(key("camera_id2"), fieldsOf(frames[15].payload)[2])
-        assertEquals(listOf(41, 41), frames.subList(16, 18).map { it.type })
+        assertEquals(mapOf(61 to 1, 17 to 5, 52 to 3, 49 to 1, 18 to 2, 12 to 2, 41 to 2), counts)
+        assertEquals(key("show_camera"), fieldsOf(frames[11].payload)[2])
+        assertEquals(key("camera_id1"), fieldsOf(frames[12].payload)[2])
+        assertEquals(key("camera_id2"), fieldsOf(frames[13].payload)[2])
+        assertEquals(listOf(41, 41), frames.subList(14, 16).map { it.type })
     }
 
     @Test
@@ -211,7 +211,7 @@ class EsphomeServerCamerasTest {
         backend.cameraList = backend.cameraList + CameraInfo("id3", "Garage", "GARAGE", true)
         assertNull(client.read())
         val (_, frames) = listed(server)
-        // 13 entities, the select and 3 switches, 2 services, and done.
-        assertEquals(20, frames.size)
+        // 11 entities, the select and 3 switches, 2 services, and done.
+        assertEquals(18, frames.size)
     }
 }

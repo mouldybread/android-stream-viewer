@@ -125,15 +125,15 @@ class EsphomeServerEntitiesTest {
     private fun key(id: String) = EntityKeys.forObjectId(id)
 
     @Test
-    fun `the entity list has the thirteen entities, the two services and then done`() {
+    fun `the entity list has the eleven entities, the two services and then done`() {
         val client = hello(server())
         client.send(ListEntitiesRequest)
         val frames = client.readUntil(MessageIds.LIST_ENTITIES_DONE_RESPONSE)
-        assertEquals(16, frames.size)
+        assertEquals(14, frames.size)
         val counts = frames.dropLast(1).groupingBy { it.type }.eachCount()
-        assertEquals(mapOf(61 to 3, 17 to 2, 52 to 2, 49 to 1, 18 to 2, 12 to 3, 41 to 2), counts)
+        assertEquals(mapOf(61 to 1, 17 to 3, 52 to 2, 49 to 1, 18 to 2, 12 to 2, 41 to 2), counts)
         val keys = frames.dropLast(1).filter { it.type != 41 }.map { fieldsOf(it.payload)[2] }
-        assertEquals(13, keys.toSet().size)
+        assertEquals(11, keys.toSet().size)
         assertTrue(keys.contains(key("stop")))
     }
 
