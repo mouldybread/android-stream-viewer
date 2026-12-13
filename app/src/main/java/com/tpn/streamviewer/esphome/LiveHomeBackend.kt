@@ -47,4 +47,8 @@ class LiveHomeBackend(private val current: () -> HomeBackend?) : HomeBackend {
     override fun setDefaultStream(name: String?) {
         current()?.setDefaultStream(name)
     }
+
+    override fun playStream(name: String, protocol: String) {
+        current()?.playStream(name, protocol)
+    }
 }

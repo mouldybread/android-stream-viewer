@@ -73,7 +73,7 @@ class AndroidWebServer(
     private val streamPage = StreamPage(context, logs)
 
     /** What the ESPHome API reads and does (#42). It shares the state and the callbacks of the routes. */
-    private val homeControls = HomeControls(state, logs, cameras, onTourStart, onTourStop, onStop)
+    private val homeControls = HomeControls(state, logs, cameras, onStreamConfig, onTourStart, onTourStop, onStop)
 
     @Volatile
     private var lastRefusalLog = 0L

@@ -70,16 +70,16 @@ Two more facts agree. The `api.proto` at the 2026.11.3 tag has no `crash_report`
 
 Version 1.20 adds the crash report messages (ids 163 and 164), which this server does not have, so reporting it would claim something false. Home Assistant only disconnects on a different major version; a different minor version only logs a warning.
 
-**Where the field numbers come from.** The base messages were read on `dev` (commit `103fa21b544a3d66eb04579c7f87e8328237e74a`), which is newer than the 2026.11.3 tag. The entity messages (CP3) were read from the file at the tag itself, downloaded and printed by message name on 13 December 2026. Changes between the 2026.11 beta cut and `dev` that matter here:
+**Where the field numbers come from.** The base messages were read on `dev` (commit `103fa21b544a3d66eb04579c7f87e8328237e74a`), which is newer than the 2026.11.3 tag. The entity messages (CP3) and the service messages (CP4) were read from the file at the tag itself, downloaded and printed by message name on 13 December 2026. Changes between the 2026.11 beta cut and `dev` that matter here:
 
 - `HelloResponse.keepalive_interval` (field 5) was added on 25 November. This server does not send it, and the keepalive rule below is the one at the tag.
 - The crash report messages and `DeviceCapabilitiesResponse.crash_report` arrived on 5 November (the 1.20 bump).
 - Entity lists stop sending the unused `object_id` field (29 November). At the tag it is still sent, with a limit of 120 bytes, so this server sends it.
 - Entity keys are hashed "from the raw name again" (29 November, `#23400`). Clients treat a key as an opaque number, and this server makes its own keys.
-- One `execute_service` entry point for user-defined actions (30 November).
+- One `execute_service` entry point for user-defined actions (30 November). The service messages at the tag are the ones in the Services section below; the CP4 code follows them, not the `dev` text.
 - The platform of each wizard entity (12 November).
 
-The fields this server uses are older than the cut. CP4 must read the service messages at the 2026.11.3 tag, not on `dev`, and record any difference here.
+The fields this server uses are older than the cut.
 
 ## Framing
 
@@ -89,7 +89,7 @@ The fields this server uses are older than the cut. CP4 must read the service me
 
 ## Messages the server sends or reads
 
-Ids are from `aioesphomeapi` v46.34.0 `MESSAGE_TYPE_TO_PROTO`. Those marked * were also seen in `api.proto`; the ones used in CP3 were read from `api.proto` at the 2026.11.3 tag.
+Ids are from `aioesphomeapi` v46.34.0 `MESSAGE_TYPE_TO_PROTO`. Those marked * were also seen in `api.proto`; the ones used in CP3 and CP4 were read from `api.proto` at the 2026.11.3 tag.
 
 | Id | Message | Direction | Used in |
 |---|---|---|---|
@@ -112,9 +112,9 @@ Ids are from `aioesphomeapi` v46.34.0 `MESSAGE_TYPE_TO_PROTO`. Those marked * we
 | 26* | SwitchStateResponse | server to client | CP3 |
 | 27* | TextSensorStateResponse | server to client | CP3 |
 | 33* | SwitchCommandRequest | client to server | CP3 |
-| 41 | ListEntitiesServicesResponse | server to client | CP4 |
-| 42 | ExecuteServiceRequest | client to server | CP4 |
-| 131 | ExecuteServiceResponse | server to client | CP4 |
+| 41* | ListEntitiesServicesResponse | server to client | CP4 |
+| 42* | ExecuteServiceRequest | client to server | CP4 |
+| 131* | ExecuteServiceResponse | server to client | not sent (see Services) |
 | 49* | ListEntitiesNumberResponse | server to client | CP3 |
 | 50* | NumberStateResponse | server to client | CP3 |
 | 51* | NumberCommandRequest | client to server | CP3 |
@@ -180,14 +180,38 @@ The protocol sets no limit on the select and text state strings. This server wri
 - **No setting is stored by the entities themselves.** The backend stores them: burn-in, player and low-power use the same preferences as the HTTP routes. The tour interval has no HTTP counterpart as a saved value (the route takes it with each request), so it is saved in the app preferences as `esphome_tour_interval` (default 10 s). The Start tour button uses it.
 - **Default stream.** The select offers `None` and the stream names of the saved cameras. `None` clears the default stream; a camera named `None` is not offered.
 - **Categories.** The five settings (burn-in, low-power, player, tour interval, default stream) are config entities; Protocol and Screen open are diagnostic. Home Assistant shows these apart from the main controls.
-- **One backend.** `HomeBackend` is what the entities read and do. `HomeControls` implements it inside the web server, on the same state and with the same screen callbacks as the routes (the 202 rule applies: a command the screen cannot take is kept, and the log says so). It repeats the few lines of each action instead of calling the route handlers, which take HTTP sessions and give HTTP responses; the repeated actions are stop, tour start and stop, burn-in, and the default stream. `LiveHomeBackend` finds the web server's controls each time, so the two servers restart separately; with no web server it reports defaults and ignores commands.
+- **One backend.** `HomeBackend` is what the entities read and do. `HomeControls` implements it inside the web server, on the same state and with the same screen callbacks as the routes (the 202 rule applies: a command the screen cannot take is kept, and the log says so). It repeats the few lines of each action instead of calling the route handlers, which take HTTP sessions and give HTTP responses; the repeated actions are stop, tour start and stop, burn-in, playing a camera, and the default stream. `LiveHomeBackend` finds the web server's controls each time, so the two servers restart separately; with no web server it reports defaults and ignores commands.
+
+## Service messages (built in CP4)
+
+Read from `api.proto` at the 2026.11.3 tag, printed by message name on 13 December 2026. The tag calls them "user-defined services"; the compile flag is `USE_API_USER_DEFINED_ACTIONS`.
+
+| Message | Fields |
+|---|---|
+| ListEntitiesServicesResponse (41) | 1 `name`; 2 `key` (fixed32); 3 `args` (repeated ListEntitiesServicesArgument); 4 `supports_response`; 5 `description` |
+| ListEntitiesServicesArgument | 1 `name`; 2 `type` (ServiceArgType); 3 `description`; 4 `example`; 5 `optional`; 6 `default_value` |
+| ExecuteServiceRequest (42) | 1 `key` (fixed32); 2 `args` (repeated ExecuteServiceArgument); 3 `call_id`; 4 `return_response` |
+| ExecuteServiceArgument | 1 `bool_`; 2 `legacy_int` (int32, replaced in API 1.3); 3 `float_`; 4 `string_`; 5 `int_` (sint32); 6 to 9 the four array types |
+| ExecuteServiceResponse (131) | 1 `call_id`; 2 `success`; 3 `error_message`; 4 `response_data` |
+
+ServiceArgType: 0 bool, 1 int, 2 float, 3 string, 4 to 7 the arrays. SupportsResponseType: 0 none, 1 optional, 2 only, 100 status. The proto says of `optional` that it is advisory and that `ExecuteServiceRequest` still requires every argument, and of `default_value` that it is always text (`true` or `false`, a number, or empty for none).
+
+## Services (built in CP4)
+
+- **Listing.** A `ListEntitiesRequest` is answered with the entities, then the two services (41), then done. The services are remembered in the client's session like the entities, and a call for a key that was not listed is ignored.
+- **Keys.** A service key is the FNV-1 hash of its name, the same function as the entity keys. A test checks that the 13 entity keys are different from each other and that the 2 service keys are different from each other. A service and an entity can share a key, and one pair does: the Start tour button and the `start_tour` service have the same name. That is harmless, because the protocol lists services apart from entities, the server looks a call up only in the client's service list and a command only in its entity list, and a key is unique only within its own kind (see the facts below). A test pins that one shared key, so a new overlap is noticed.
+- **Arguments.** A call carries one value per argument, in the order of the listing. Zero, false and empty text are not on the wire, so an argument whose value is zero is an empty element of the repeated field. The codec writes and reads that element (`ProtoWriter.element`); without it a call with `duration` 0 would lose its argument. A call with fewer values than arguments gets zero for the rest; a call with more is refused. At most 8 arguments, a text value at most 255 bytes, one argument message at most 1024 bytes: our limits, not ESPHome's. A payload that is not valid closes the connection, like a command.
+- **Answers.** Both services have `supports_response` none, so a client never needs `ExecuteServiceResponse` and the server never sends it. `call_id` and `return_response` are read and ignored. A refused call gets no error back; it is logged by service name, never with the values.
+- **`play_stream`** has `stream_name` (text) and `protocol` (text, optional, default `mse`). `HomeControls.playStream` plays it through the same screen callback as `POST /api/config`, with the go2rtc URL the app has saved, and the 202 rule applies. It is stricter than the route: the name must be one of the saved cameras, so a client cannot make the app open a stream the user did not add. It refuses when no go2rtc URL is saved. The protocol is checked with the same rule as the route.
+- **`start_tour`** has `duration` (int, optional, default 0). 0 means the Tour interval setting; any other value must be from 5 to 3600, the range of the Tour interval entity. The HTTP route accepts 1 to 3600; the service uses the narrower range so that the entity and the service agree.
+- **Not verified.** Whether Home Assistant uses the `optional` and `default_value` fields to make an argument optional in its UI is not known; if it does not, it asks for every value, and the server handles that.
 
 ## Server behaviour (built in CP2)
 
 `EsphomeServer` is a plain JVM class. The service runs it under a second `ServerSupervisor` (the one that runs the web server), so a busy port is retried with the same backoff.
 
 - A client must open with a hello. It is answered with the API version, the release string and the device name. Until then nothing else is answered.
-- After the hello: device info, an empty capabilities answer, ping, the entity list, a state subscription, commands, and disconnect. An id the server does not know is ignored, as ESPHome does.
+- After the hello: device info, an empty capabilities answer, ping, the entity list, a state subscription, commands, service calls, and disconnect. An id the server does not know is ignored, as ESPHome does.
 - A client is closed without a reason when it sends anything but a hello first, a second hello, a frame that is not valid or over 64 KiB, a known message with a bad payload, or nothing for too long. At most 4 clients are served; a fifth is closed at once.
 - Time limits: 30 s for each read until the hello has arrived, then 120 s of silence. Home Assistant's client pings every 20 s. The limits are per read, so a client that sends one byte at a time can hold a slot, which is accepted on a local network.
 - The log holds events (a client was closed, and the kind of reason), never what a client sent.
@@ -202,8 +226,10 @@ The protocol sets no limit on the select and text state strings. This server wri
 - `APIVersion` has `major` and `minor`; `DeviceInfo` has `name`, `mac_address`, `esphome_version`, `model`, `manufacturer`, `friendly_name`, `api_encryption_supported`: `model.py` at v46.34.0.
 - `list_entities_services()` returns `tuple[list[EntityInfo], list[UserService]]`; `subscribe_states(on_state)` takes a callback; `switch_command(key, state, device_id=0)` and `button_command(key, device_id=0)` are plain functions: `client.py` on the main branch (commit `102a754`), not at the tag.
 - `expected_mac` is lower case without separators: the docstring in `client_base.py`.
+- The attributes `name` and `args` of a listed service, and `name` of each argument (CP4): not read in either place. They are the field names of the message, which the client model uses as attribute names; the script fails with the missing attribute named if that is wrong.
+- `execute_service`: its signature was not read, so the script does not call a service. The service calls are tested over raw sockets (`EsphomeServerServicesTest`).
 
-In its "home" mode the script lists the 13 entities, subscribes, waits for the 10 states, checks the values the client decodes (a float, selects, text sensors, binary sensors), sends a switch command and a button command, and waits for the new switch state. The interop test then checks the backend saw both commands. It proves that the client and this server agree; it does not check them against Home Assistant.
+In its "home" mode the script lists the 13 entities and the 2 services, subscribes, waits for the 10 states, checks the values the client decodes (a float, selects, text sensors, binary sensors), sends a switch command and a button command, and waits for the new switch state. The interop test then checks the backend saw both commands. It proves that the client and this server agree; it does not check them against Home Assistant.
 
 ## Facts that shape the code
 
@@ -219,7 +245,6 @@ Read from `api_connection.cpp` at the 2026.11.3 tag (the file is cut off before 
 
 ## Still to read
 
-- CP4: the field lists of `ListEntitiesServicesResponse`, `ExecuteServiceRequest` and `ExecuteServiceResponse`, at the 2026.11.3 tag.
 - CP6: what the server sends after a wrong Noise key.
 - CP9: the API version a real 2026.11.x device reports, checked against a real Home Assistant.
 
@@ -227,8 +252,9 @@ Each checkpoint records what it read in this note.
 
 ## Not tested yet
 
-- `HomeControls` runs on Android types (`SharedPreferences`), and the unit tests have none. It is first exercised by the emulator tests in the pull request into `main`, and by Home Assistant in CP9.
+- `HomeControls` runs on Android types (`SharedPreferences`), and the unit tests have none. It is first exercised by the emulator tests in the pull request into `main`, and by Home Assistant in CP9. That includes `playStream`, which has no unit test and is the first service that reaches the screen.
 - The state check every second has not been measured on a real device.
+- No real client has called a service. The service calls are tested with this repository's own codec over raw sockets, so a wrong field number in both would pass. The field numbers were read from the file at the tag; Home Assistant in CP9 is the first real call.
 
 ## Threat model
 
@@ -236,7 +262,7 @@ Each checkpoint records what it read in this note.
 - A client that has not finished the handshake can do nothing, and times out.
 - Every frame and field has a size limit. A wrong key, a bad handshake or an oversized frame closes the connection without a detailed reason.
 - The key is never logged, never put in a message, and returned only by the routes meant to show it (CP8), which need the access code.
-- No camera source URL and no go2rtc credential crosses this API. The default stream select shows stream names only.
+- No camera source URL and no go2rtc credential crosses this API. The default stream select shows stream names only, and `play_stream` takes a saved camera's name and nothing else: it cannot add a stream or name a URL.
 - The mDNS record names the device and carries no secret.
 
 ## Checkpoints
