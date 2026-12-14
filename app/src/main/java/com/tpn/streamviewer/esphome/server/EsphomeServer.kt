@@ -136,7 +136,7 @@ class EsphomeServer private constructor(
         val lastSent = HashMap<Int, ByteArray>()
     }
 
-    val port: Int get() = serverSocket.localPort
+    override val port: Int get() = serverSocket.localPort
 
     private val clients: MutableSet<Socket> = ConcurrentHashMap.newKeySet()
     private val sessions = ConcurrentHashMap<Socket, Session>()

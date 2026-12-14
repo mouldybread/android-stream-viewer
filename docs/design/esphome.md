@@ -18,7 +18,7 @@ The app speaks the ESPHome native API and advertises itself over mDNS, so Home A
 
 ## What is supported
 
-- One TCP server on port 6053, a few clients at most.
+- One TCP server, a few clients at most. It listens on port 6053 (`EsphomeSettings.PORT`). When another program holds that port, a start tries the next ports in order, 6054 and so on up to 6072, and uses the first free one (`PortFallback`, 20 ports in all). Every start begins again at 6053 and nothing is remembered, so the port goes back to 6053 at the next restart once it is free. The port the server really bound is the one the page, `GET /api/esphome/status` and the mDNS record show. When all 20 ports are busy the start fails and the supervisor retries as it does for any failed start. A client that saved the old port is not told about a new one.
 - Encrypted connections (Noise), and plaintext in debug builds.
 - Entities from the table below, pushed to every subscribed client when they change.
 - A Show camera select and a Tour switch for each saved camera.
@@ -327,7 +327,7 @@ Each checkpoint records what it read in this note.
 
 ## Threat model
 
-- Port 6053 is open to the local network. Anyone on it can open a connection, so the key is the only protection. A release build serves no plaintext client.
+- The ESPHome port (6053, or the next free port up to 6072) is open to the local network. Anyone on it can open a connection, so the key is the only protection. A release build serves no plaintext client.
 - A client that has not finished the handshake can do nothing, and times out. A wrong key gets a reject and is closed; there is no limit on tries, so the key must not be short (it is 32 random bytes).
 - Every frame and field has a size limit. A wrong key, a bad handshake or an oversized frame closes the connection without a detailed reason beyond the reject texts above.
 - The key is never logged, never put in a message, and returned only by the routes meant to show it (CP8), which need the access code. The server wipes its copy of the key after each handshake; the key store gives a new array each time.
@@ -345,7 +345,7 @@ See #42: CP0 design and switch, CP1 protocol core, CP2 server and identity, CP3 
 
 ### What is advertised
 
-One service, `<device name>._esphomelib._tcp`, on the ESPHome port (6053), made by `EsphomeMdns` with Android's `NsdManager` once the ESPHome server is listening, and removed before it stops. The device name is the one in the hello (`stream-viewer-` and four hex digits).
+One service, `<device name>._esphomelib._tcp`, on the port the ESPHome server really uses (6053 unless it is in use), made by `EsphomeMdns` with Android's `NsdManager` once the ESPHome server is listening, and removed before it stops. The device name is the one in the hello (`stream-viewer-` and four hex digits).
 
 | TXT key | Value | Why |
 |---|---|---|

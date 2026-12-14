@@ -19,7 +19,11 @@ class EsphomeAdminTest {
         }
     }
 
-    private class FakeLink(var alive: Boolean = true, override var clientCount: Int = 0) : EsphomeLink {
+    private class FakeLink(
+        var alive: Boolean = true,
+        override var clientCount: Int = 0,
+        override var port: Int = EsphomeSettings.PORT
+    ) : EsphomeLink {
         var disconnects = 0
         var onDisconnect: () -> Unit = {}
         override val isAlive: Boolean get() = alive
@@ -77,6 +81,18 @@ class EsphomeAdminTest {
         val status = rig.admin.status()
         assertFalse(status.running)
         assertEquals(0, status.clients)
+    }
+
+    @Test
+    fun aRunningServerShowsThePortItReallyBound() {
+        val rig = Rig(FakeLink(port = 6055))
+        assertEquals(6055, rig.admin.status().port)
+    }
+
+    @Test
+    fun aServerThatIsNotAliveShowsThePreferredPort() {
+        val rig = Rig(FakeLink(alive = false, port = 6055))
+        assertEquals(EsphomeSettings.PORT, rig.admin.status().port)
     }
 
     @Test

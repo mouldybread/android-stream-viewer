@@ -15,7 +15,7 @@ class EsphomeSettings(private val store: SecretStore) {
     companion object {
         const val KEY_ENABLED = "esphome_enabled"
 
-        /** The port the ESPHome native API uses by default. */
+        /** The preferred port of the ESPHome native API. It is tried first, then the next 19 ports. */
         const val PORT = 6053
 
         private const val ON = "true"

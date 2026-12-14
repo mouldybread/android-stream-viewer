@@ -72,7 +72,7 @@ For each entity: the state is right at connect, a change on the device or on the
 - [ ] Restart the device: the feature comes back on by itself and Home Assistant reconnects.
 - [ ] Restart Home Assistant: it reconnects without help.
 - [ ] Change the network (turn Wi-Fi off and on, or move the device to another access point): the device is found again and Home Assistant reconnects.
-- [ ] Turn the switch off: the device goes away from discovery and port 6053 is closed (`nc -z <DEVICE_IP> 6053` fails).
+- [ ] Turn the switch off: the device goes away from discovery and port 6053 is closed (`nc -z <DEVICE_IP> 6053` fails, or the port shown in the box if it was not 6053).
 
 ## 8. Release build behaviour
 

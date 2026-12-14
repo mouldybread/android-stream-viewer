@@ -9,6 +9,9 @@ interface EsphomeLink {
     /** Clients that have started a connection and chose how to talk. */
     val clientCount: Int
 
+    /** The port the server really listens on, which is the preferred port or a later one. */
+    val port: Int get() = EsphomeSettings.PORT
+
     fun disconnectClients()
 }
 
@@ -54,7 +57,7 @@ class EsphomeAdmin(
             enabled = settings.enabled,
             running = live != null,
             name = identity().name,
-            port = EsphomeSettings.PORT,
+            port = live?.port ?: EsphomeSettings.PORT,
             clients = live?.clientCount ?: 0
         )
     }

@@ -9,7 +9,7 @@ Use your android device to watch video streams from go2rtc. Control it from Home
 > Every request to the web server needs a 6-digit access code, shown on the TV the first time the app starts (hold the select button on the remote to show it again). The server uses **plain HTTP**: the code and the sign-in cookie are not encrypted, so anyone who can watch your network can read them.
 >
 > ❌ **DO NOT** expose this app directly to the internet  
-> ❌ **DO NOT** port forward 9090 (or 6053, the Home Assistant port) to the internet  
+> ❌ **DO NOT** port forward 9090 (or 6053 to 6072, the Home Assistant ports) to the internet  
 > ❌ **DO NOT** use on untrusted networks (public WiFi, etc.)
 >
 > See [SECURITY.md](SECURITY.md).
@@ -102,7 +102,7 @@ See the Home Assistant integration guide for automation examples.
 There are two ways to connect to Home Assistant. They can be used together.
 
 - **HTTP API and intents:** see `home-assistant/README.md` for complete setup instructions including intent-based automation examples.
-- **ESPHome device:** turn on **Home Assistant (ESPHome)** in the web interface, then add the device in Home Assistant with the encryption key shown there. It gives you buttons, switches, selects and sensors for the app, one tour switch per camera, and the `play_stream` and `start_tour` services. The connection uses port 6053 and release builds accept encrypted connections only. See [docs/esphome.md](docs/esphome.md).
+- **ESPHome device:** turn on **Home Assistant (ESPHome)** in the web interface, then add the device in Home Assistant with the encryption key shown there. It gives you buttons, switches, selects and sensors for the app, one tour switch per camera, and the `play_stream` and `start_tour` services. The connection uses port 6053, or the next free port up to 6072 if another program holds it (the web interface shows the port in use), and release builds accept encrypted connections only. See [docs/esphome.md](docs/esphome.md).
 
 ## Requirements
 

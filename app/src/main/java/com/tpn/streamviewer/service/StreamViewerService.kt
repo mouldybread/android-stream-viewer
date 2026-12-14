@@ -25,6 +25,7 @@ import com.tpn.streamviewer.esphome.EsphomeRuntime
 import com.tpn.streamviewer.esphome.EsphomeSettings
 import com.tpn.streamviewer.esphome.LiveHomeBackend
 import com.tpn.streamviewer.esphome.server.EsphomeServer
+import com.tpn.streamviewer.esphome.server.PortFallback
 import com.tpn.streamviewer.net.LocalAddress
 import com.tpn.streamviewer.security.PrefsSecretStore
 import com.tpn.streamviewer.supervisor.ManagedServer
@@ -170,19 +171,26 @@ class StreamViewerService : Service() {
         // Make the key now, so it exists before the first client and before the page shows it.
         keys.key().fill(0)
         val identity = EsphomeIdentityStore(secrets).identity()
-        val server = EsphomeServer.start(
-            identity,
-            EsphomeSettings.PORT,
-            EsphomeServer.Limits(allowPlaintext = BuildConfig.DEBUG),
-            LiveHomeBackend { ServerHolder.server?.homeBackend() },
-            noiseKey = { keys.key() }
-        ) { Log.i("EsphomeServer", it) }
+        // Every start begins at the preferred port. A port in use moves on to the next one; every
+        // port in use is a failed start, which the supervisor retries as before.
+        val server = PortFallback.firstFree(EsphomeSettings.PORT, PortFallback.DEFAULT_TRIES) { port ->
+            EsphomeServer.start(
+                identity,
+                port,
+                EsphomeServer.Limits(allowPlaintext = BuildConfig.DEBUG),
+                LiveHomeBackend { ServerHolder.server?.homeBackend() },
+                noiseKey = { keys.key() }
+            ) { Log.i("EsphomeServer", it) }
+        }
+        if (server.port != EsphomeSettings.PORT) {
+            Log.w("EsphomeServer", "Port ${EsphomeSettings.PORT} is in use. The ESPHome API uses port ${server.port} instead.")
+        }
         // The page reads the client count and closes the clients through this link.
         EsphomeRuntime.link = server
 
         // After the server is listening. start() reports its own problems and does not throw.
         val mdns = EsphomeMdns(applicationContext) { Log.i("EsphomeMdns", it) }
-        mdns.start(identity, EsphomeSettings.PORT)
+        mdns.start(identity, server.port)
 
         return object : ManagedServer {
             override val isAlive: Boolean get() = server.isAlive
