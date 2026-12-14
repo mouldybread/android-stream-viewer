@@ -166,9 +166,9 @@ class PortFallbackTest {
 
     @Test
     fun portsAndCountsOutOfRangeAreRefused() {
-        thrown<IllegalArgumentException> { PortFallback.firstFree(0, 20) { it } }
-        thrown<IllegalArgumentException> { PortFallback.firstFree(65536, 20) { it } }
-        thrown<IllegalArgumentException> { PortFallback.firstFree(5000, 0) { it } }
+        thrown<IllegalArgumentException> { PortFallback.firstFree<Int>(0, 20) { it } }
+        thrown<IllegalArgumentException> { PortFallback.firstFree<Int>(65536, 20) { it } }
+        thrown<IllegalArgumentException> { PortFallback.firstFree<Int>(5000, 0) { it } }
     }
 
     @Test
