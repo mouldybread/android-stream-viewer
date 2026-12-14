@@ -36,7 +36,7 @@ A failed attempt schedules one retry after 5, 10, 20, 40 and then 80 seconds, at
 
 ## The port
 
-The server is always on 9090. The old fallback to 9999, 8000 and other ports is gone, because Home Assistant could not find a server that moved. A busy port is retried with the backoff above, and the notification says so.
+The server is always on 9090. The old fallback to 9999, 8000 and other ports is gone, because Home Assistant could not find a server that moved. A busy port is retried with the backoff above, and the notification says so. The ESPHome server is different: it tries 6053 first and then the next ports up to 6072, because it is a second, optional server that another app on the device may also want (see `docs/design/esphome.md`).
 
 ## Boot
 
