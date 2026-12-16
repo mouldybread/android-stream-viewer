@@ -34,7 +34,7 @@ Use your android device to watch video streams from go2rtc. Control it from Home
 
 - Automatically indexes cameras from your go2rtc server, or add a stream from a source URL and go2rtc creates it for you
 - WebRTC and MSE playback, with automatic fallback from WebRTC to MSE when a camera will not connect
-- Optional native Media3 player over RTSP (experimental), with automatic fallback to the WebView
+- Native Media3 player over RTSP, the default, with automatic fallback to the WebView (the WebView player can be chosen in the web interface)
 - Live playback numbers (dropped frames, frame rate, size, codec, transport) while a camera plays
 - Camera tour mode (cycle through the enabled cameras) with a saved interval
 - Burn-in protection (blanks the screen for 1 minute every 2 hours)
@@ -128,6 +128,10 @@ Run the unit tests with `./gradlew :app:testDebugUnitTest`. Pull requests also r
 - [docs/releasing.md](docs/releasing.md): how releases are built and verified
 - [docs/design/](docs/design/): design notes for each part of the app
 
+## License
+
+[MIT](LICENSE)
+
 ## Credits
 
-Developed with AI assistance. Uses go2rtc for stream handling, NanoHTTPD for the embedded web server and AndroidX Media3 for the optional native player. The mDNS discovery code is adapted from [Glassworks](https://github.com/GlassworksHQ/glassworks) (MIT), see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The ESPHome connection is tested against [aioesphomeapi](https://github.com/esphome/aioesphomeapi).
+Developed with AI assistance. Uses go2rtc for stream handling, NanoHTTPD for the embedded web server and AndroidX Media3 for the native player. The mDNS discovery code is adapted from [Glassworks](https://github.com/GlassworksHQ/glassworks) (MIT), see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The ESPHome connection is tested against [aioesphomeapi](https://github.com/esphome/aioesphomeapi).
