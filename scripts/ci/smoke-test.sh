@@ -198,7 +198,7 @@ expect "status" 200 "$(http "${AUTH[@]}" "$BASE/api/status")"
 body_has "nothing is playing" '"playing": *false'
 expect "stop while idle" 200 "$(http "${AUTH[@]}" -X POST "$BASE/api/stop")"
 expect "settings" 200 "$(http "${AUTH[@]}" "$BASE/api/settings")"
-body_has "the player is the WebView by default" '"player": *"webview"'
+body_has "the player is Media3 by default" '"player": *"media3"'
 expect "burn-in status" 200 "$(http "${AUTH[@]}" "$BASE/api/burn-in/status")"
 body_has "burn-in is every 120 minutes in the API" '"intervalMinutes": *120'
 
