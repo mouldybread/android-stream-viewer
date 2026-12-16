@@ -1,6 +1,12 @@
 
 # Stream Viewer
 
+[![GitHub stars](https://img.shields.io/github/stars/mouldybread/stream-viewer?style=for-the-badge)](https://github.com/mouldybread/stream-viewer)
+[![GitHub release](https://img.shields.io/github/v/release/mouldybread/stream-viewer?style=for-the-badge)](https://github.com/mouldybread/stream-viewer/releases)
+[![GitHub All Releases](https://img.shields.io/github/downloads/mouldybread/stream-viewer/total?style=for-the-badge)](https://github.com/mouldybread/stream-viewer/releases)
+[![GitHub license](https://img.shields.io/github/license/mouldybread/stream-viewer?style=for-the-badge)](https://github.com/mouldybread/stream-viewer/blob/main/LICENSE)
+[![GitHub issues](https://img.shields.io/github/issues/mouldybread/stream-viewer?style=for-the-badge)](https://github.com/mouldybread/stream-viewer/issues)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
   <img src="docs/images/logo-light.svg" alt="Stream Viewer logo" align="right" width="200">
