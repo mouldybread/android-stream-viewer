@@ -26,7 +26,7 @@
     <div class="section">
         <div class="header-row">
             <div class="list-title">
-                <span class="list-icon" aria-hidden="true">📋</span>
+                <span class="icon icon-list" aria-hidden="true"></span>
                 <span class="info-badge" id="camera-count">0</span>
                 <h2>Camera List</h2>
             </div>
@@ -41,7 +41,7 @@
 
     <div class="section">
         <div class="discover-head">
-            <h2>🔍 Discover Cameras</h2>
+            <h2><span class="icon icon-search" aria-hidden="true"></span>Discover Cameras</h2>
             <label for="server-url">go2rtc Server URL</label>
         </div>
         <div class="inline-row">
@@ -55,7 +55,7 @@
     </div>
 
     <div class="section">
-        <h2>🎞️ Playback</h2>
+        <h2><span class="icon icon-play-circle" aria-hidden="true"></span>Playback</h2>
         <div class="tile-row">
             <div class="tile">
                 <span class="tile-label">Now playing</span>
@@ -89,11 +89,11 @@
         </div>
         <div class="hint" id="player-note"></div>
         <dl class="metrics hidden" id="metrics"></dl>
-        <div class="hint hint-top">💡 A change applies to the next camera that starts. Media3 needs go2rtc's RTSP port (8554) to be reachable from the device.</div>
+        <div class="hint hint-top"><span class="icon icon-info" aria-hidden="true"></span>A change applies to the next camera that starts. Media3 needs go2rtc's RTSP port (8554) to be reachable from the device.</div>
     </div>
 
     <div class="section" id="esphome-section">
-        <h2>🏠 Home Assistant (ESPHome)</h2>
+        <h2><span class="icon icon-home" aria-hidden="true"></span>Home Assistant (ESPHome)</h2>
         <div class="tile-row">
             <div class="tile">
                 <span class="tile-label">ESPHome API</span>
@@ -124,11 +124,11 @@
             <button type="button" id="esphome-copy" class="secondary"><span class="icon icon-copy" aria-hidden="true"></span>Copy key</button>
             <button type="button" id="esphome-regenerate" class="danger">Regenerate key</button>
         </div>
-        <div class="hint hint-top">💡 In Home Assistant, add the device under Settings, Devices &amp; services, ESPHome, and paste the key when it asks. A shown key is hidden again after a minute. A new key disconnects Home Assistant until you give it the new one. If another program holds port 6053 the app uses the next free port, up to 6072. The Port box shows the port in use, and Home Assistant needs that port. If the switch stays on Starting, every port from 6053 to 6072 may be in use.</div>
+        <div class="hint hint-top"><span class="icon icon-info" aria-hidden="true"></span>In Home Assistant, add the device under Settings, Devices &amp; services, ESPHome, and paste the key when it asks. A shown key is hidden again after a minute. A new key disconnects Home Assistant until you give it the new one. If another program holds port 6053 the app uses the next free port, up to 6072. The Port box shows the port in use, and Home Assistant needs that port. If the switch stays on Starting, every port from 6053 to 6072 may be in use.</div>
     </div>
 
     <div class="section">
-        <h2>📋 Device Logs</h2>
+        <h2><span class="icon icon-description" aria-hidden="true"></span>Device Logs</h2>
         <div class="button-row">
             <button type="button" class="secondary" data-action="toggle-logs"><span class="icon icon-eye" aria-hidden="true"></span>View Logs</button>
             <button type="button" id="pause-logs-btn" class="secondary" data-action="pause-logs"><span class="icon icon-pause" aria-hidden="true"></span>Pause Updates</button>
@@ -143,7 +143,7 @@
 
 <div id="add-camera-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="add-camera-title">
     <div class="modal-card">
-        <h2 id="add-camera-title">➕ Add Camera</h2>
+        <h2 id="add-camera-title"><span class="icon icon-plus" aria-hidden="true"></span>Add Camera</h2>
         <div class="form-group">
             <label for="new-camera-name">Camera Name</label>
             <input type="text" id="new-camera-name" placeholder="Front Door" autocomplete="off">
