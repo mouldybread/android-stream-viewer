@@ -58,7 +58,9 @@ class PlaceholderScreen(
             Log.d(tag, "Loading placeholder HTML (${html.length} bytes)")
             webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
             Log.d(tag, "Placeholder loaded successfully")
-            ipTextView.visibility = View.VISIBLE
+            // The address is on the page itself. The small overlay label is empty here, and its
+            // translucent background would show as a grey box, so it stays hidden unless it has text.
+            ipTextView.visibility = if (ipTextView.text.isNullOrEmpty()) View.GONE else View.VISIBLE
         } catch (e: Exception) {
             Log.e(tag, "Error showing placeholder", e)
             try {
