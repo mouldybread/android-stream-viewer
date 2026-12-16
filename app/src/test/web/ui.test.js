@@ -291,6 +291,8 @@ test('every file a page references exists in the web folder', () => {
         const html = read(file);
         const refs = [...html.matchAll(/(?:src|href)\s*=\s*"([^"#?]+)"/gi)].map((m) => m[1]);
         for (const ref of refs) {
+            // A data: URI (the embedded favicon) is not a file.
+            if (ref.startsWith('data:')) continue;
             assert.ok(files.includes(ref), file + ' references missing ' + ref);
         }
     }

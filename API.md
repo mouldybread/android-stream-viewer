@@ -4,6 +4,46 @@ The server listens on port 9090 of the device: `http://<DEVICE_IP>:9090`. Use th
 
 The server runs in a background service with a notification, so it answers when the Stream Viewer screen is closed and after a reboot. Commands that need the screen (play, tour) are kept until it opens, see 202 below.
 
+## Endpoints
+
+### Camera Management
+- `GET /api/cameras` - Get all cameras (full JSON)
+- `GET /api/camera-names` - Get camera names as comma-separated list
+- `POST /api/cameras` - Save cameras
+- `POST /api/camera/{id}/toggle` - Toggle camera enabled/disabled
+
+### Streaming
+- `POST /api/config` - Configure stream
+- `GET /api/status` - What is playing, the player in use, the saved settings and the playback numbers
+- `POST /api/stop` - Stop playback and any tour, and return to the idle screen
+- `GET /api/settings`, `POST /api/settings` - Player (WebView or Media3), low-power mode and tour interval
+
+### Tour
+- `POST /api/tour/start` - Start camera tour
+- `POST /api/tour/stop` - Stop the tour only; the camera that is playing keeps playing
+- `GET /api/tour/status` - Get tour status
+
+### Configuration
+- `POST /api/discover` - Discover cameras from go2rtc
+- `POST /api/add-stream` - Create a stream on go2rtc from a source URL and add the camera
+- `POST /api/scan-cameras` - Import every go2rtc stream that is not saved yet
+- `POST /api/save-server-url` - Save go2rtc server URL
+- `POST /api/default` - Set default camera
+- `GET /api/default` - Get default camera
+
+### Home Assistant (ESPHome)
+- `GET /api/esphome/status` - Switch, device name, port and connected clients (never the key)
+- `POST /api/esphome/settings` - Turn the ESPHome server on or off
+- `GET /api/esphome/key` - Get the encryption key
+- `POST /api/esphome/regenerate-key` - Make a new key and disconnect every client
+
+### System
+- `GET /api/health` - Health check (no code needed)
+- `POST /api/login`, `POST /api/logout` - Browser sign-in
+- `GET /api/logs` - Get server logs
+- `GET /api/burn-in/status` - Get burn-in protection status
+- `POST /api/burn-in/toggle` - Toggle burn-in protection
+
 ## Access
 
 Every route except `GET /api/health` and `POST /api/login` needs the 6-digit access code. Send it in the `X-Access-Code` header, or sign in once with `POST /api/login` and keep the `sv_session` cookie. The code is shown on the TV (hold the select button on the remote).
@@ -124,7 +164,7 @@ curl.exe -X POST -H "X-Access-Code: <CODE>" -H "Content-Type: application/json" 
 
 Creates a stream on the saved go2rtc server from a source URL and adds a camera for it. The device asks go2rtc to make the stream (`PUT /api/streams` on the go2rtc server), so a go2rtc address must already be saved (see `POST /api/discover` and `POST /api/save-server-url`). Whether go2rtc keeps the stream after it restarts depends on go2rtc, not on this app.
 
-`source` is an `rtsp://`, `rtsps://`, `rtmp://`, `http://` or `https://` URL with no spaces, up to 2048 characters. Other kinds of source, such as `exec:`, are refused with 400. The source can contain the camera's user name and password. It is sent to go2rtc and nowhere else: it is not saved, not logged and not returned, and no error message repeats it. `streamName` is the name go2rtc will use: letters, digits, `_`, `-` and `.`, up to 64 characters. 400 when go2rtc already has a stream with that name, when no go2rtc address is saved, or when a field is not allowed; 500 when go2rtc cannot be reached or does not accept the stream. `name` is the camera name shown in the list. Optional: `protocol` (`mse`, `webrtc` or `auto`; default `mse`). Returns `id`, `streamName` and `cameraAdded`; `cameraAdded` is false when the list already had a camera for that stream name.
+`source` is an `rtsp://`, `rtsps://`, `rtmp://`, `http://` or `https://` URL with no spaces, up to 2048 characters. Other kinds of source, such as `exec:`, are refused with 400. The source can contain the camera's user name and password. It is sent to go2rtc and nowhere else: it is not saved, not logged and not returned, and no error message repeats it. `streamName` is the name go2rtc will use: letters, digits, `_`, `-` and `.`, up to 64 characters. 400 when go2rtc already has a stream with that name, when no go2rtc address is saved, or when a field is not allowed; 500 when go2rtc cannot be reached or does not accept the stream. `name` is the camera name shown in the list. Optional: `protocol` (`mse`, `webrtc` or `auto`; default `webrtc`). Returns `id`, `streamName` and `cameraAdded`; `cameraAdded` is false when the list already had a camera for that stream name.
 
 Required fields: name, streamName, source
 
@@ -144,7 +184,7 @@ curl.exe -X POST -H "X-Access-Code: <CODE>" -H "Content-Type: application/json" 
 
 ### POST /api/scan-cameras
 
-Adds a camera for every go2rtc stream that is not saved yet. 400 when no go2rtc server is saved, 500 when it cannot be read. Returns `count`.
+Adds a camera for every go2rtc stream that is not saved yet. The new cameras use the WebRTC protocol. 400 when no go2rtc server is saved, 500 when it cannot be read. Returns `count`.
 
 Required fields: none
 
@@ -224,7 +264,7 @@ curl.exe -X POST -H "X-Access-Code: <CODE>" -H "Content-Type: application/json" 
 
 ### GET /api/settings
 
-Returns the saved playback settings: `player` (`webview` or `media3`; default `webview`) , `lowPower` (true or false; default false) and `tourInterval` (seconds per camera, 5 to 3600; default 10), the same value as the Tour interval in Home Assistant.
+Returns the saved playback settings: `player` (`webview` or `media3`; default `media3`) , `lowPower` (true or false; default false) and `tourInterval` (seconds per camera, 5 to 3600; default 10), the same value as the Tour interval in Home Assistant.
 
 Required fields: none
 
@@ -328,5 +368,6 @@ adb shell am start -n com.tpn.streamviewer/.MainActivity --es camera_name "FRONT
 - `protocol` accepts only `mse`, `webrtc` and `auto`.
 - `GET /api/camera-names` replaces commas inside names with spaces.
 - The server runs in a foreground service with a notification, starts after a reboot, and stays on port 9090. A play or tour command sent while the screen is closed answers 202. `GET /api/status` has `displayAttached`.
-- `GET` and `POST /api/settings` are new (`player`, `lowPower`), and `GET /api/status` has `player`, `lowPower` and `playback`. All are additions; nothing was removed. The Media3 player is opt-in; the WebView stays the default.
+- `GET` and `POST /api/settings` are new (`player`, `lowPower`), and `GET /api/status` has `player`, `lowPower` and `playback`. All are additions; nothing was removed. Media3 is the default player; send `player: webview` to use the WebView instead. A player that was saved earlier is kept.
+- New cameras from `POST /api/add-stream`, `POST /api/scan-cameras` and the web page's Discover Cameras use `webrtc` unless a protocol is given.
 - The `/api/esphome/` routes are new: `GET /api/esphome/status`, `POST /api/esphome/settings`, `GET /api/esphome/key` and `POST /api/esphome/regenerate-key`. They are additions; nothing was removed.

@@ -16,6 +16,13 @@
     var SOURCE_RE = /^(rtsp|rtsps|rtmp|http|https):\/\/\S+$/i;
     var MAX_SOURCE = 2048;
 
+    // The protocol of a new camera when none is chosen. Only an explicit MSE choice gives MSE.
+    var DEFAULT_PROTOCOL = 'webrtc';
+
+    function protocolFor(chosen) {
+        return chosen === 'mse' ? 'mse' : DEFAULT_PROTOCOL;
+    }
+
     // Everything the page does to the device. Each action ends with exactly one call to
     // env.report(message, kind), so the status bar shows one message per action, and none of
     // them opens a dialog. A whole-list save always starts from a fresh copy of the device's
@@ -221,7 +228,7 @@
                             name: fields.name,
                             streamName: fields.streamName,
                             enabled: true,
-                            protocol: fields.protocol === 'webrtc' ? 'webrtc' : 'mse',
+                            protocol: protocolFor(fields.protocol),
                             order: list.length
                         });
                         added = true;
@@ -255,7 +262,7 @@
                         name: fields.name,
                         streamName: fields.streamName,
                         source: source,
-                        protocol: fields.protocol === 'webrtc' ? 'webrtc' : 'mse'
+                        protocol: protocolFor(fields.protocol)
                     });
                     if (!response.ok) throw await failure(response, 'Could not create the stream');
                     try {
@@ -289,7 +296,7 @@
                                     name: streamName,
                                     streamName: streamName,
                                     enabled: true,
-                                    protocol: 'mse',
+                                    protocol: DEFAULT_PROTOCOL,
                                     order: list.length
                                 });
                                 added++;

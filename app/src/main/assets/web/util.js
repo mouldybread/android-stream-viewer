@@ -171,7 +171,9 @@
 
     function buildEmptyState(doc) {
         var item = make(doc, 'li', 'empty-state');
-        item.appendChild(make(doc, 'div', 'empty-state-icon', '\uD83D\uDCF9'));
+        var glyph = make(doc, 'div', 'empty-state-icon');
+        glyph.appendChild(iconNode(doc, 'videocam'));
+        item.appendChild(glyph);
         item.appendChild(make(doc, 'div', '', 'No cameras configured'));
         item.appendChild(make(doc, 'div', 'empty-hint', 'Use "Discover Cameras" or "Add Camera" to get started'));
         return item;

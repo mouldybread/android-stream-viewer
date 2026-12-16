@@ -24,7 +24,7 @@ class PlayerKindTest {
     }
 
     @Test
-    fun theDefaultIsTheWebView() {
-        assertEquals(PlayerKind.WEBVIEW, PlayerKind.DEFAULT)
+    fun theDefaultIsMedia3() {
+        assertEquals(PlayerKind.MEDIA3, PlayerKind.DEFAULT)
     }
 }

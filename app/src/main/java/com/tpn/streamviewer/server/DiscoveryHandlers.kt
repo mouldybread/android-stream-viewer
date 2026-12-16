@@ -80,7 +80,7 @@ internal class DiscoveryHandlers(
                                 name = streamName.uppercase(Locale.ROOT),
                                 streamName = streamName,
                                 enabled = true,
-                                protocol = "mse",
+                                protocol = DEFAULT_PROTOCOL,
                                 order = order++
                             )
                         )
@@ -138,7 +138,7 @@ internal class DiscoveryHandlers(
         val name = JsonBody.requireString(json, "name")
         val streamName = JsonBody.requireString(json, "streamName")
         val rawSource = JsonBody.requireString(json, "source")
-        val protocol = JsonBody.optString(json, "protocol", "mse")
+        val protocol = JsonBody.optString(json, "protocol", DEFAULT_PROTOCOL)
 
         val id = UUID.randomUUID().toString()
         val problem = CameraInput.validate(id, name, streamName)
@@ -200,5 +200,10 @@ internal class DiscoveryHandlers(
         }
         addLog("Added stream $streamName to go2rtc" + if (added) " and to the camera list" else "")
         Responses.success("Stream added", "id" to id, "streamName" to streamName, "cameraAdded" to added)
+    }
+
+    private companion object {
+        /** The protocol of a camera that is added without one. */
+        const val DEFAULT_PROTOCOL = "webrtc"
     }
 }
