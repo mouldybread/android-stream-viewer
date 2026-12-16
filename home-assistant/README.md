@@ -1,6 +1,6 @@
-# Home Assistant Integration
+﻿# Home Assistant Integration
 
-Home Assistant integration for Android Stream Viewer with support for intent-based camera launching.
+Home Assistant integration for Stream Viewer with support for intent-based camera launching.
 
 <p align="center">
   <img src="ha.png" alt="Home Assistant Integration Example" />
@@ -22,7 +22,7 @@ Every route, field and status code is listed in [API.md](../API.md).
 ## Setup
 
 ### Prerequisites
-- Android Stream Viewer app installed and running
+- Stream Viewer app installed and running
 - go2rtc server configured
 - Home Assistant with REST integration enabled
 - The 6-digit access code of Stream Viewer (see [Access Code](#access-code))
