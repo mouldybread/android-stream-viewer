@@ -79,7 +79,7 @@ check_rejected -PCI_VERSION_NAME=2001.0.0
 
 # Names taken from git
 if [ "$(git rev-parse --is-shallow-repository)" = "false" ] && git rev-parse --verify -q HEAD~1 >/dev/null; then
-    git tag v77.0.1 HEAD~1 && tmp_tags+=(v77.0.1)
+    git -c user.name=ci -c user.email=ci@localhost tag -a -m test v77.0.1 HEAD~1 && tmp_tags+=(v77.0.1)
     since=$(git rev-list --count v77.0.1..HEAD)
     [ "$since" -gt 99 ] && since=99
     check_ok 77.0.1 $((77000100 + since))
