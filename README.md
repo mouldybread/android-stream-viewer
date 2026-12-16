@@ -32,27 +32,21 @@ Use your android device to watch video streams from go2rtc. Control it from Home
 
 <img src="screenshot.png" alt="Screenshot of GUI" align="right" width="500">
 
-- Automatically indexes cameras from your go2rtc server, or add a stream from a source URL and go2rtc creates it for you
-- WebRTC and MSE playback, with automatic fallback from WebRTC to MSE when a camera will not connect
-- Native Media3 player over RTSP, the default, with automatic fallback to the WebView (the WebView player can be chosen in the web interface)
-- Live playback numbers (dropped frames, frame rate, size, codec, transport) while a camera plays
-- Camera tour mode (cycle through the enabled cameras) with a saved interval
-- Burn-in protection (blanks the screen for 1 minute every 2 hours)
-- Web control interface: light and dark themes, live refresh, drag to reorder cameras, device logs, protected by a 6-digit access code
-- Runs as a background service: starts at boot and answers the API while the screen is closed (play and tour commands wait until the screen opens)
+- Automatically indexes cameras from your go2rtc server
+- WebRTC and MSE playback, with automatic fallback
+- Media3 player over RTSP with automatic fallback
+- Live playback numbers
+- Camera tour mode
+- Burn-in mitigation
+- Web control interface
 - HTTP API for Home Assistant and scripts, with every route documented in [API.md](API.md)
-- **Home Assistant (ESPHome) device** - Optional, off by default: the app shows up in Home Assistant as an ESPHome device with entities and services, over an encrypted connection. See [docs/esphome.md](docs/esphome.md)
-- **Intent-based camera launching** - Launch specific cameras directly via Android intents from Home Assistant or other apps
-- Persistent go2rtc server configuration
+- ESPHome Impersonation - See [docs/esphome.md](docs/esphome.md)
+- Intent-based camera launching
 
 <br clear="right">
 
-## Requirements
-
-Android 10 (API 29) or later.
-
 ## Installation
-
+Requires Android 10 or later.
 1. Download the APK from Releases
 2. Enable "Install from Unknown Sources" on your Android device
 3. Install APK via ADB, file manager, or browser
@@ -62,7 +56,7 @@ Android 10 (API 29) or later.
 (Or build from source)
 
 > [!IMPORTANT]
-> ⚠️ Burn-In Prevention: While this app includes a burn-in prevention feature that periodically blanks the screen to reduce the risk of screen burn-in, this feature may not be sufficient for all devices and usage scenarios. OLED and certain LCD displays are particularly susceptible to burn-in from static images displayed for extended periods. Users are responsible for implementing their own mitigation strategies appropriate to their specific device and usage patterns. Best practice: Regularly change the displayed content by using tour mode, setting reasonable display timeouts, or scheduling automatic camera rotations. Static camera views displayed 24/7, even with blanking enabled, can still result in permanent screen damage over time. I assume no responsibility for screen burn-in or damage resulting from use of this application.
+> ⚠️ Burn-In Prevention: This app includes a burn-in prevention feature that periodically blanks the screen to reduce the risk of screen burn-in. This feature may not be sufficient for all devices and usage scenarios. OLED and certain LCD displays are particularly susceptible to burn-in. Users are responsible for implementing their own mitigation appropriate to their specific device and usage patterns. Static camera views displayed 24/7, even with blanking enabled, can still result in permanent screen damage over time. I assume no responsibility for screen burn-in or damage resulting from use of this application.
 
 
 ## Verifying the download
@@ -128,10 +122,6 @@ Run the unit tests with `./gradlew :app:testDebugUnitTest`. Pull requests also r
 - [docs/releasing.md](docs/releasing.md): how releases are built and verified
 - [docs/design/](docs/design/): design notes for each part of the app
 
-## License
-
-[MIT](LICENSE)
-
 ## Credits
 
-Developed with AI assistance. Uses go2rtc for stream handling, NanoHTTPD for the embedded web server and AndroidX Media3 for the native player. The mDNS discovery code is adapted from [Glassworks](https://github.com/GlassworksHQ/glassworks) (MIT), see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The ESPHome connection is tested against [aioesphomeapi](https://github.com/esphome/aioesphomeapi).
+Developed with AI assistance. Uses go2rtc for stream handling, NanoHTTPD for the embedded web server and AndroidX Media3 for the optional native player. The mDNS discovery code is adapted from [Glassworks](https://github.com/GlassworksHQ/glassworks) (MIT), see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The ESPHome connection is tested against [aioesphomeapi](https://github.com/esphome/aioesphomeapi).
