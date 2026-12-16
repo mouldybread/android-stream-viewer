@@ -455,18 +455,11 @@
 
     async function discoverCameras() {
         var url = byId('server-url').value.trim();
-        var line = byId('discover-status');
-        line.textContent = url ? '\uD83D\uDD0D Discovering\u2026' : '';
         var result = await actions.discover(url);
         if (result.ok && result.found > 0) {
             localStorage.setItem('go2rtcServerUrl', url);
             serverUrl = url;
             showUrlLocked(url);
-            line.textContent = '\u2713 Found ' + result.found + ' streams, added ' + result.added + ' new';
-        } else if (result.ok) {
-            line.textContent = '\u26A0\uFE0F No streams found';
-        } else {
-            line.textContent = '';
         }
     }
 
