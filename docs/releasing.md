@@ -72,10 +72,10 @@ pre-release tag is the way to try those; delete the draft release afterwards.
 The release has the APK and a `.sha256` file.
 
 ```powershell
-curl.exe -LO https://github.com/mouldybread/android-stream-viewer/releases/download/v1.2.0/StreamViewer-v1.2.0.apk
-curl.exe -LO https://github.com/mouldybread/android-stream-viewer/releases/download/v1.2.0/StreamViewer-v1.2.0.apk.sha256
+curl.exe -LO https://github.com/mouldybread/stream-viewer/releases/download/v1.2.0/StreamViewer-v1.2.0.apk
+curl.exe -LO https://github.com/mouldybread/stream-viewer/releases/download/v1.2.0/StreamViewer-v1.2.0.apk.sha256
 Get-FileHash .\StreamViewer-v1.2.0.apk -Algorithm SHA256
-gh attestation verify .\StreamViewer-v1.2.0.apk --repo mouldybread/android-stream-viewer
+gh attestation verify .\StreamViewer-v1.2.0.apk --repo mouldybread/stream-viewer
 ```
 
 The hash must match the `.sha256` file. `gh attestation verify` proves the APK was built by this

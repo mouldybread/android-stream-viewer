@@ -8,7 +8,7 @@ Only the latest release receives security fixes.
 
 Please report vulnerabilities privately through GitHub:
 **Security** tab > **Report a vulnerability**
-(https://github.com/mouldybread/android-stream-viewer/security/advisories/new).
+(https://github.com/mouldybread/stream-viewer/security/advisories/new).
 
 Do not open a public issue for security problems.
 

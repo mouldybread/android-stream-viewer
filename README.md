@@ -1,5 +1,5 @@
 
-# Android Stream Viewer
+# Stream Viewer
 
 <img src="logo.png" alt="Project Logo" align="right" width="256">
 
@@ -124,7 +124,7 @@ Each release has the APK and a `.sha256` file, and the APK is attested: GitHub r
 
 ```powershell
 Get-FileHash .\StreamViewer-v1.2.0.apk -Algorithm SHA256
-gh attestation verify .\StreamViewer-v1.2.0.apk --repo mouldybread/android-stream-viewer
+gh attestation verify .\StreamViewer-v1.2.0.apk --repo mouldybread/stream-viewer
 ```
 
 The hash must match the `.sha256` file. See [docs/releasing.md](docs/releasing.md).
