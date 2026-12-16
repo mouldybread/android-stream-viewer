@@ -27,6 +27,8 @@
     --focus: #0a58ca;
     --overlay: rgba(0, 0, 0, 0.55);
     --shadow: rgba(0, 0, 0, 0.12);
+    --logo-tile: #101418;
+    --logo-glyph: #f5f1e8;
 }
 :root[data-theme="dark"] {
     color-scheme: dark;
@@ -55,6 +57,8 @@
     --focus: #ffcd39;
     --overlay: rgba(0, 0, 0, 0.8);
     --shadow: rgba(0, 0, 0, 0.3);
+    --logo-tile: #f5f1e8;
+    --logo-glyph: #101418;
 }
 @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
@@ -84,6 +88,8 @@
         --focus: #ffcd39;
         --overlay: rgba(0, 0, 0, 0.8);
         --shadow: rgba(0, 0, 0, 0.3);
+        --logo-tile: #f5f1e8;
+        --logo-glyph: #101418;
     }
 }
 
@@ -112,7 +118,11 @@ body { background: var(--bg); font-family: -apple-system, BlinkMacSystemFont, 'S
 .status-bar .message.warn { color: var(--warn); }
 
 .top-bar { display: flex; justify-content: flex-end; gap: 10px; margin-bottom: 10px; }
-h1 { text-align: center; margin-bottom: 10px; color: var(--accent); font-size: 28px; }
+h1 { text-align: center; margin-bottom: 10px; color: var(--accent); font-size: 28px; display: flex; align-items: center; justify-content: center; gap: 12px; }
+.logo { width: 1.6em; height: 1.6em; flex-shrink: 0; }
+.logo-tile { fill: var(--logo-tile); }
+.logo-eye { fill: var(--logo-glyph); stroke: var(--logo-glyph); stroke-width: 2; stroke-linejoin: round; }
+.logo-play { fill: var(--logo-tile); stroke: var(--logo-tile); stroke-width: 2.5; stroke-linejoin: round; }
 h1 + .section { margin-top: 24px; }
 .subtitle { text-align: center; color: var(--muted); margin-bottom: 30px; font-size: 14px; }
 .section { background: var(--surface); padding: 20px; border-radius: 8px; margin-bottom: 20px; box-shadow: 0 2px 8px var(--shadow); }

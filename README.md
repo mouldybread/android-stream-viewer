@@ -1,7 +1,10 @@
 
 # Stream Viewer
 
-<img src="logo.png" alt="Project Logo" align="right" width="256">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+  <img src="docs/images/logo-light.svg" alt="Stream Viewer logo" align="right" width="200">
+</picture>
 
 Use your android device to watch video streams from go2rtc. Control it from Home Assistant as a native ESPHome device, or through the web interface and the HTTP API. The APK in Releases is built by GitHub from the source code in this repository, signed and attested (see "Verifying the download").
 
