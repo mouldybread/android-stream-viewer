@@ -27,8 +27,6 @@ Use your android device to watch video streams from go2rtc. Control it from Home
 >
 > See [SECURITY.md](SECURITY.md).
 
-> [!IMPORTANT]
-> ⚠️ Burn-In Prevention: While this app includes a burn-in prevention feature that periodically blanks the screen to reduce the risk of screen burn-in, this feature may not be sufficient for all devices and usage scenarios. OLED and certain LCD displays are particularly susceptible to burn-in from static images displayed for extended periods. Users are responsible for implementing their own mitigation strategies appropriate to their specific device and usage patterns. Best practice: Regularly change the displayed content by using tour mode, setting reasonable display timeouts, or scheduling automatic camera rotations. Static camera views displayed 24/7, even with blanking enabled, can still result in permanent screen damage over time. I assume no responsibility for screen burn-in or damage resulting from use of this application.
 
 ## Features
 
@@ -49,10 +47,39 @@ Use your android device to watch video streams from go2rtc. Control it from Home
 
 <br clear="right">
 
+## Requirements
+
+Android 10 (API 29) or later.
+
+## Installation
+
+1. Download the APK from Releases
+2. Enable "Install from Unknown Sources" on your Android device
+3. Install APK via ADB, file manager, or browser
+4. Open the app on the device once. It shows the 6-digit access code and starts the background service (allow notifications on Android 13 and later, or the service notification stays hidden)
+5. Open `http://<DEVICE_IP>:9090` in a browser, sign in with the code and set the go2rtc server URL
+
+(Or build from source)
+
+> [!IMPORTANT]
+> ⚠️ Burn-In Prevention: While this app includes a burn-in prevention feature that periodically blanks the screen to reduce the risk of screen burn-in, this feature may not be sufficient for all devices and usage scenarios. OLED and certain LCD displays are particularly susceptible to burn-in from static images displayed for extended periods. Users are responsible for implementing their own mitigation strategies appropriate to their specific device and usage patterns. Best practice: Regularly change the displayed content by using tour mode, setting reasonable display timeouts, or scheduling automatic camera rotations. Static camera views displayed 24/7, even with blanking enabled, can still result in permanent screen damage over time. I assume no responsibility for screen burn-in or damage resulting from use of this application.
+
+
+## Verifying the download
+
+Each release has the APK and a `.sha256` file, and the APK is attested: GitHub records that this repository's release workflow built it from the tagged commit. To check a download (PowerShell):
+
+```powershell
+Get-FileHash .\StreamViewer-v1.2.0.apk -Algorithm SHA256
+gh attestation verify .\StreamViewer-v1.2.0.apk --repo mouldybread/stream-viewer
+```
+
+The hash must match the `.sha256` file. See [docs/releasing.md](docs/releasing.md).
+
+
 ## API Endpoints
 
 Every route except `/api/health` and `/api/login` needs the access code in an `X-Access-Code` header (or the session cookie from `/api/login`). [API.md](API.md) lists every route with its fields, status codes and `curl.exe` examples.
-
 
 
 ## Intent Support
@@ -81,36 +108,6 @@ There are two ways to connect to Home Assistant. They can be used together.
 - **HTTP API and intents:** see `home-assistant/README.md` for complete setup instructions including intent-based automation examples.
 - **ESPHome device:** turn on **Home Assistant (ESPHome)** in the web interface, then add the device in Home Assistant with the encryption key shown there. It gives you buttons, switches, selects and sensors for the app, one tour switch per camera, and the `play_stream` and `start_tour` services. The connection uses port 6053, or the next free port up to 6072 if another program holds it (the web interface shows the port in use), and release builds accept encrypted connections only. See [docs/esphome.md](docs/esphome.md).
 
-## Requirements
-
-Android 10 (API 29) or later. **v1.1.6 is the last release for Android 7 to 9**; those devices stay on that version. See [docs/design/min-sdk-29.md](docs/design/min-sdk-29.md).
-
-## Installation
-
-1. Download the APK from Releases
-2. Enable "Install from Unknown Sources" on your Android device
-3. Install APK via ADB, file manager, or browser
-4. Open the app on the device once. It shows the 6-digit access code and starts the background service (allow notifications on Android 13 and later, or the service notification stays hidden)
-5. Open `http://<DEVICE_IP>:9090` in a browser, sign in with the code and set the go2rtc server URL
-
-(Or build from source)
-
-## Verifying the download
-
-Each release has the APK and a `.sha256` file, and the APK is attested: GitHub records that this repository's release workflow built it from the tagged commit. To check a download (PowerShell):
-
-```powershell
-Get-FileHash .\StreamViewer-v1.2.0.apk -Algorithm SHA256
-gh attestation verify .\StreamViewer-v1.2.0.apk --repo mouldybread/stream-viewer
-```
-
-The hash must match the `.sha256` file. See [docs/releasing.md](docs/releasing.md).
-
-## Compatible Devices
-
-Tested on Amazon Echo Show 5 & Chromecast with Google TV 4K
-
-Some devices may struggle with WebRTC. In which case use a lower bitrate/framerate/resolution or switch to MSE. The optional Media3 player has so far been tested on emulators only.
 
 ## Building from Source
 
