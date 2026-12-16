@@ -30,7 +30,10 @@ Use your android device to watch video streams from go2rtc. Control it from Home
 
 ## Features
 
-<img src="screenshot.png" alt="Screenshot of GUI" align="right" width="500">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/web-interface-dark.png">
+  <img src="docs/images/web-interface-light.png" alt="The Stream Viewer web interface: the camera list, the playback settings and the Home Assistant (ESPHome) box" align="right" width="500">
+</picture>
 
 - Automatically indexes cameras from your go2rtc server
 - WebRTC and MSE playback, with automatic fallback
