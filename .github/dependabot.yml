@@ -42,3 +42,8 @@ updates:
       day: monday
     commit-message:
       prefix: ci
+    groups:
+      # init and analyze must run the same CodeQL Action version, so they update together.
+      codeql:
+        patterns:
+          - "github/codeql-action*"
