@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512" role="img" aria-label="Stream Viewer">
+  <title>Stream Viewer</title>
+  <rect x="4" y="4" width="92" height="92" rx="22" fill="#F5F1E8"/>
+  <path d="M12 50C29.1 73 70.9 73 88 50C70.9 27 29.1 27 12 50Z" fill="#101418" stroke="#101418" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M43 38L43 62L65 50Z" fill="#F5F1E8" stroke="#F5F1E8" stroke-width="2.5" stroke-linejoin="round"/>
+</svg>
