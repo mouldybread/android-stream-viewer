@@ -495,7 +495,7 @@
         byId('new-camera-name').value = '';
         byId('new-camera-stream').value = '';
         byId('new-camera-source').value = '';
-        byId('new-camera-protocol').value = 'mse';
+        byId('new-camera-protocol').value = 'webrtc';
         resetAddButton();
         if (modalOpener && modalOpener.focus) modalOpener.focus();
     }
