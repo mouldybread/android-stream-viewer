@@ -330,7 +330,7 @@ class MainActivity : AppCompatActivity() {
         try {
             webView.onPause()
             webView.pauseTimers()
-            player.suspendNative()
+            player.suspendPlayback()
         } catch (e: Exception) {
             Log.e(tag, "Error in onPause", e)
         }
@@ -341,7 +341,7 @@ class MainActivity : AppCompatActivity() {
         try {
             webView.onResume()
             webView.resumeTimers()
-            player.resumeNative()
+            player.resumePlayback()
         } catch (e: Exception) {
             Log.e(tag, "Error in onResume", e)
         }

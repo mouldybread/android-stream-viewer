@@ -26,7 +26,7 @@ class PlayerController(
     private val state: PlayerState,
     private val native: NativePlayback,
     private val serverProvider: () -> AndroidWebServer?,
-    isBurnInBlankActive: () -> Boolean
+    private val isBurnInBlankActive: () -> Boolean
 ) {
     private val tag = "StreamViewer"
 
@@ -39,6 +39,9 @@ class PlayerController(
     // Full-reload scheduling
     private val reloadHandler = Handler(Looper.getMainLooper())
     private var scheduledReloadRunnable: Runnable? = null
+
+    // True between onPause and the next onResume, so only a real return to the foreground replays.
+    private var suspended = false
 
     private val health = StreamHealthMonitor(webView, state, serverProvider, isBurnInBlankActive) {
         recoverWithFullReload()
@@ -96,6 +99,30 @@ class PlayerController(
 
     fun resumeNative() {
         native.resume()
+    }
+
+    /**
+     * The screen goes to the background. The watchdog stops, so it cannot reload a page whose
+     * timers are frozen, and the native decoder is freed. The stream name is kept: it is what
+     * [resumePlayback] replays.
+     */
+    fun suspendPlayback() {
+        suspended = true
+        health.stop()
+        native.suspend()
+    }
+
+    /**
+     * The screen is back. The last stream is played again through the normal play path, which
+     * picks the player, resets the overlay and the surface and restarts the watchdog. Nothing is
+     * replayed after a stop (the stream name is empty then), during a burn-in blank, or when this
+     * is the first resume after startup (no pause came before it).
+     */
+    fun resumePlayback() {
+        if (!suspended) return
+        suspended = false
+        if (state.currentStreamName.isEmpty() || isBurnInBlankActive()) return
+        playStream(state.currentGo2rtcUrl, state.currentStreamName, state.currentProtocol, forceFullReload = true)
     }
 
     fun releaseNative() {
