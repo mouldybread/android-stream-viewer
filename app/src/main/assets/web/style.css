@@ -1,7 +1,7 @@
 /* Light is the default. Dark is chosen with data-theme="dark", or by the system when the choice is Auto.
    Every colour lives in these three blocks; the rules below only refer to these variables.
-   The palette: warm neutrals taken from the logo (near-black and warm white) with amber as the accent.
-   Red and green buttons keep their colours. */
+   The palette: warm neutrals taken from the logo (near-black and warm white) with slate grey for
+   buttons, titles and accents. Red and green buttons keep their colours. */
 :root {
     color-scheme: light;
     --bg: #f5f1e8;
@@ -10,9 +10,9 @@
     --text: #1b1f23;
     --muted: #565b61;
     --border: #b5ac99;
-    --accent: #8a4b00;
-    --btn: #a65a00;
-    --btn-hover: #8a4b00;
+    --accent: #5c636a;
+    --btn: #5c636a;
+    --btn-hover: #495057;
     --btn-text: #ffffff;
     --btn2: #5c636a;
     --btn2-hover: #495057;
@@ -26,7 +26,7 @@
     --warn: #8a5a00;
     --log-bg: #101418;
     --log-text: #7ee787;
-    --focus: #8a4b00;
+    --focus: #3b4249;
     --overlay: rgba(0, 0, 0, 0.55);
     --shadow: rgba(0, 0, 0, 0.12);
     --logo-tile: #101418;
@@ -40,9 +40,9 @@
     --text: #f5f1e8;
     --muted: #a9a79d;
     --border: #3b454d;
-    --accent: #f2b04a;
-    --btn: #a65a00;
-    --btn-hover: #8a4b00;
+    --accent: #b8bec4;
+    --btn: #5c636a;
+    --btn-hover: #495057;
     --btn-text: #ffffff;
     --btn2: #5c636a;
     --btn2-hover: #495057;
@@ -56,7 +56,7 @@
     --warn: #ffcd39;
     --log-bg: #101418;
     --log-text: #7ee787;
-    --focus: #ffcd39;
+    --focus: #d0d5da;
     --overlay: rgba(0, 0, 0, 0.8);
     --shadow: rgba(0, 0, 0, 0.3);
     --logo-tile: #f5f1e8;
@@ -71,9 +71,9 @@
         --text: #f5f1e8;
         --muted: #a9a79d;
         --border: #3b454d;
-        --accent: #f2b04a;
-        --btn: #a65a00;
-        --btn-hover: #8a4b00;
+        --accent: #b8bec4;
+        --btn: #5c636a;
+        --btn-hover: #495057;
         --btn-text: #ffffff;
         --btn2: #5c636a;
         --btn2-hover: #495057;
@@ -87,7 +87,7 @@
         --warn: #ffcd39;
         --log-bg: #101418;
         --log-text: #7ee787;
-        --focus: #ffcd39;
+        --focus: #d0d5da;
         --overlay: rgba(0, 0, 0, 0.8);
         --shadow: rgba(0, 0, 0, 0.3);
         --logo-tile: #f5f1e8;
