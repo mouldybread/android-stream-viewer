@@ -17,6 +17,12 @@ name: PR
 # requests into main and for pushes to main. The gate accepts the skipped emulator job when the
 # base is not main. Remove that branch from the list, and the base check from the emulator job and
 # the gate, when the integration branch has been merged.
+#
+# Docs-only pull requests skip every job except `Detect docs-only changes` and `PR gate`. Docs
+# only means every changed file is under docs/, is a Markdown file in the repository root, or is
+# exactly LICENSE. The skip is at job level, and the gate accepts it only when the detection job
+# says docs-only: if detection fails, or any other file changed, a skipped job fails the gate.
+# Pushes to main always run everything.
 
 on:
   pull_request:
@@ -33,8 +39,45 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect docs-only changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      docs_only: ${{ steps.filter.outputs.docs_only }}
+    steps:
+      - name: Decide whether only documentation changed
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "pull_request" ]; then
+            echo 'Not a pull request run, so everything runs.'
+            echo 'docs_only=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')"
+          echo 'Changed files:'
+          printf '%s\n' "$files"
+          docs='^(docs/.*|[^/]+\.md|LICENSE)$'
+          if [ -n "$files" ] && ! grep -Evq "$docs" <<< "$files"; then
+            echo 'Only documentation changed, so the heavy jobs are skipped.'
+            echo 'docs_only=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'docs_only=false' >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: Build, lint and unit tests
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -100,6 +143,8 @@ jobs:
 
   web-tests:
     name: Web and API tests
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -126,8 +171,8 @@ jobs:
   # opening a pull request from the integration branch into main.
   emulator:
     name: Emulator tests (API ${{ matrix.api-level }})
-    needs: build
-    if: ${{ github.event_name != 'pull_request' || github.base_ref == 'main' }}
+    needs: [changes, build]
+    if: ${{ needs.changes.outputs.docs_only != 'true' && (github.event_name != 'pull_request' || github.base_ref == 'main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -183,6 +228,8 @@ jobs:
 
   codeql:
     name: CodeQL
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -220,7 +267,8 @@ jobs:
 
   dependency-review:
     name: Dependency review
-    if: ${{ github.event_name == 'pull_request' }}
+    needs: changes
+    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -242,7 +290,7 @@ jobs:
   gate:
     name: PR gate
     if: ${{ always() && github.event_name == 'pull_request' }}
-    needs: [build, web-tests, emulator, codeql, dependency-review]
+    needs: [changes, build, web-tests, emulator, codeql, dependency-review]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -251,19 +299,33 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           IS_DRAFT: ${{ github.event.pull_request.draft }}
           BASE_REF: ${{ github.base_ref }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
         run: |
           python3 - <<'PY'
           import json, os, sys
 
           needs = json.loads(os.environ["NEEDS"])
           base_ref = os.environ.get("BASE_REF", "")
+          docs_only = os.environ.get("DOCS_ONLY") == "true"
           lines = []
           failed, skipped, other = [], [], []
           for name, info in sorted(needs.items()):
               result = info.get("result")
+              # The detection job must succeed. If it did not, nothing can be trusted as skipped
+              # on purpose, so the skipped jobs below fail the gate as well.
+              if name == "changes":
+                  lines.append(f"| {name} | {result}{' (docs only)' if docs_only else ''} |")
+                  if result != "success":
+                      failed.append(name)
+                  continue
+              # Docs-only pull requests skip the heavy jobs on purpose. This is accepted only
+              # when the detection job reported docs-only.
+              if docs_only and result == "skipped":
+                  lines.append(f"| {name} | skipped on purpose (docs only) |")
+                  continue
               # Only pull requests into main run the emulator tests. For any other base the skip
-              # is on purpose, and it is the only skip the gate accepts. If the build job failed,
-              # that failure is reported by the build job itself.
+              # is on purpose, and it is the only other skip the gate accepts. If the build job
+              # failed, that failure is reported by the build job itself.
               if name == "emulator" and result == "skipped" and base_ref != "main":
                   lines.append(f"| {name} | skipped on purpose (base is {base_ref}) |")
                   continue
