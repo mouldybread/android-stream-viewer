@@ -17,12 +17,15 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.tpn.streamviewer.net.LocalAddress
 import com.tpn.streamviewer.security.AccessCodeScreen
+import com.tpn.streamviewer.security.LoginEvents
 import com.tpn.streamviewer.security.NewCodeResult
 
 /**
  * Full-screen panel that shows the access code. It opens by itself on the first launch and
- * afterwards on a long press of the remote's select button. Back closes it. The rules live in
- * [AccessCodeScreen]; this class only draws them and reads the remote.
+ * afterwards on a long press of the remote's select button. Back closes it, and so does a
+ * successful sign-in with the code (see [LoginEvents]), so the code is not left on the screen once
+ * it has been used. The rules live in [AccessCodeScreen]; this class only draws them and reads
+ * the remote.
  */
 @SuppressLint("SetTextI18n")
 class AccessCodeOverlay(
@@ -99,6 +102,11 @@ class AccessCodeOverlay(
             root,
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
+
+        // The sign-in runs on a server thread; closing the panel must happen on the main one.
+        LoginEvents.onSuccess = {
+            handler.post { if (screen.visible) hide() }
+        }
     }
 
     val isVisible: Boolean
@@ -130,6 +138,7 @@ class AccessCodeOverlay(
     }
 
     fun release() {
+        LoginEvents.onSuccess = null
         handler.removeCallbacksAndMessages(null)
         codeView.text = ""
     }

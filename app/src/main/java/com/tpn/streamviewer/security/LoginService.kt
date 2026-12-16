@@ -6,7 +6,10 @@ sealed class LoginResult {
     class Locked(val retryAfterSeconds: Int) : LoginResult()
 }
 
-/** The code check behind POST /api/login. Locked addresses are refused even with the right code. */
+/**
+ * The code check behind POST /api/login. Locked addresses are refused even with the right code.
+ * A good sign-in is also announced through [LoginEvents], so the code panel on the device closes.
+ */
 class LoginService(
     private val access: AccessControl,
     private val limiter: RateLimiter
@@ -18,7 +21,9 @@ class LoginService(
         }
         if (access.checkCode(code)) {
             limiter.recordSuccess(peerAddress)
-            return LoginResult.Success(access.createSession())
+            val token = access.createSession()
+            LoginEvents.loginSucceeded()
+            return LoginResult.Success(token)
         }
         limiter.recordFailure(peerAddress)
         return LoginResult.Invalid
