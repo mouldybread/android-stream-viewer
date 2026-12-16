@@ -4,6 +4,46 @@ The server listens on port 9090 of the device: `http://<DEVICE_IP>:9090`. Use th
 
 The server runs in a background service with a notification, so it answers when the Stream Viewer screen is closed and after a reboot. Commands that need the screen (play, tour) are kept until it opens, see 202 below.
 
+## Endpoints
+
+### Camera Management
+- `GET /api/cameras` - Get all cameras (full JSON)
+- `GET /api/camera-names` - Get camera names as comma-separated list
+- `POST /api/cameras` - Save cameras
+- `POST /api/camera/{id}/toggle` - Toggle camera enabled/disabled
+
+### Streaming
+- `POST /api/config` - Configure stream
+- `GET /api/status` - What is playing, the player in use, the saved settings and the playback numbers
+- `POST /api/stop` - Stop playback and any tour, and return to the idle screen
+- `GET /api/settings`, `POST /api/settings` - Player (WebView or Media3), low-power mode and tour interval
+
+### Tour
+- `POST /api/tour/start` - Start camera tour
+- `POST /api/tour/stop` - Stop the tour only; the camera that is playing keeps playing
+- `GET /api/tour/status` - Get tour status
+
+### Configuration
+- `POST /api/discover` - Discover cameras from go2rtc
+- `POST /api/add-stream` - Create a stream on go2rtc from a source URL and add the camera
+- `POST /api/scan-cameras` - Import every go2rtc stream that is not saved yet
+- `POST /api/save-server-url` - Save go2rtc server URL
+- `POST /api/default` - Set default camera
+- `GET /api/default` - Get default camera
+
+### Home Assistant (ESPHome)
+- `GET /api/esphome/status` - Switch, device name, port and connected clients (never the key)
+- `POST /api/esphome/settings` - Turn the ESPHome server on or off
+- `GET /api/esphome/key` - Get the encryption key
+- `POST /api/esphome/regenerate-key` - Make a new key and disconnect every client
+
+### System
+- `GET /api/health` - Health check (no code needed)
+- `POST /api/login`, `POST /api/logout` - Browser sign-in
+- `GET /api/logs` - Get server logs
+- `GET /api/burn-in/status` - Get burn-in protection status
+- `POST /api/burn-in/toggle` - Toggle burn-in protection
+
 ## Access
 
 Every route except `GET /api/health` and `POST /api/login` needs the 6-digit access code. Send it in the `X-Access-Code` header, or sign in once with `POST /api/login` and keep the `sv_session` cookie. The code is shown on the TV (hold the select button on the remote).
