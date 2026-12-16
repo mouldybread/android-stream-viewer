@@ -1,5 +1,4 @@
-
-# Stream Viewer
+<div align="center">
 
 [![GitHub stars](https://img.shields.io/github/stars/mouldybread/stream-viewer?style=for-the-badge)](https://github.com/mouldybread/stream-viewer)
 [![GitHub release](https://img.shields.io/github/v/release/mouldybread/stream-viewer?style=for-the-badge)](https://github.com/mouldybread/stream-viewer/releases)
@@ -9,8 +8,13 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
-  <img src="docs/images/logo-light.svg" alt="Stream Viewer logo" align="right" width="200">
+  <img src="docs/images/logo-light.svg" alt="Stream Viewer logo" height="200">
 </picture>
+
+# Stream Viewer
+</div>
+
+
 
 Use your android device to watch video streams from go2rtc. Control it from Home Assistant as a native ESPHome device, or through the web interface and the HTTP API. The APK in Releases is built by GitHub from the source code in this repository, signed and attested (see "Verifying the download").
 
